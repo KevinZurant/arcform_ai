@@ -36,7 +36,7 @@ class AiCoachReport {
   final List<DrillItem> drills;
   final String proBenchmarkNote;
 
-  /// `"local"` for offline rules engine, `"gemini"` for cloud vision coach.
+  /// `"local"` for offline rules engine, `"cloud"` / `"gemini"` for cloud AI.
   final String source;
 
   const AiCoachReport({
@@ -50,7 +50,7 @@ class AiCoachReport {
     required this.source,
   });
 
-  bool get isCloudAi => source == 'gemini';
+  bool get isCloudAi => source != 'local';
 
   Map<String, dynamic> toJson() => {
         'overallScore': overallScore,

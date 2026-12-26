@@ -97,6 +97,14 @@ class AppLocalizations {
       );
   String get demoTag => _t('DEMO', '示例');
   String get analyzingVideo => _t('Analyzing your shot...', '正在分析你的投篮...');
+  String get importingVideo => _t(
+        'Importing video from Photos...',
+        '正在读取视频，请稍候...',
+      );
+  String get importingVideoHint => _t(
+        'Large or iCloud clips may take a few seconds.',
+        '大文件或 iCloud 视频可能需要几秒钟。',
+      );
   String get stageExtracting => _t('Extracting video frames...', '正在抽取视频帧...');
   String get stageDetecting => _t('Tracking pose landmarks...', '正在识别人体骨骼...');
   String get stageAnalyzing => _t('Finding key shooting phases...', '正在定位关键出手帧...');
@@ -120,7 +128,7 @@ class AppLocalizations {
   String get shareCard => _t('Share Card', '分享海报');
   String get aiCoachReport => _t('AI COACH REPORT', 'AI 私教诊断');
   String get localCoachBadge => _t('ON-DEVICE COACH', '本地规则教练');
-  String get geminiCoachBadge => _t('GEMINI VISION AI', 'GEMINI 视觉 AI');
+  String get geminiCoachBadge => _t('CLOUD AI COACH', '云端 AI 私教');
   String get metricSetElbow => _t('Set Elbow', '举球肘角');
   String get metricReleaseExt => _t('Release Ext.', '出手伸展');
   String get metricKneeLoad => _t('Knee Load', '屈膝蓄力');
@@ -165,8 +173,8 @@ class AppLocalizations {
         '无限次投篮视频分析',
       );
   String get paywallFeature2 => _t(
-        'AI Vision Coach powered by Gemini 2.5 Flash',
-        'Gemini 2.5 Flash 深度视觉私教诊断',
+        'Cloud AI Coach (Qwen-VL / Gemini / DeepSeek)',
+        '云端多模态 AI 私教（支持千问 / Gemini / DeepSeek）',
       );
   String get paywallFeature3 => _t(
         'Full form-score trends & shot consistency tracking',
@@ -210,15 +218,15 @@ class AppLocalizations {
   String get langSystem => _t('System', '跟随系统');
   String get sectionAiEngine => _t('AI COACH ENGINE', 'AI 教练引擎');
   String get aiEngineLocal => _t('Local Biomechanics Coach (Active)', '本地生物力学引擎（当前启用）');
-  String get aiEngineCloud => _t('Cloud Gemini 2.5 Flash (Configured)', '云端 Gemini 2.5 Flash（已配置）');
+  String get aiEngineCloud => _t('Cloud AI Coach (Configured)', '云端 AI 教练（已配置）');
   String get supabaseUrlLabel => _t('Supabase Project URL (Optional)', 'Supabase 项目地址（可选）');
   String get supabaseUrlHint => _t(
         'https://your-ref.supabase.co',
         'https://your-ref.supabase.co',
       );
   String get supabaseUrlHelper => _t(
-        'Leave blank to stay completely offline. Never enter a Gemini API key in the app.',
-        '留空则完全使用本地离线引擎。请勿在客户端填写 Gemini API Key。',
+        'Leave blank to stay completely offline. Never enter a model API key in the app.',
+        '留空则完全使用本地离线引擎。请勿在客户端填写模型 API Key。',
       );
   String get save => _t('Save', '保存');
   String get saved => _t('Saved', '已保存');

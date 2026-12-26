@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:gal/gal.dart';
@@ -47,6 +48,20 @@ class _ShareCardSheetState extends State<ShareCardSheet> {
       final bytes = byteData?.buffer.asUint8List();
       if (bytes == null) throw Exception('Poster render failed');
 
+      if (kIsWeb) {
+        await Share.shareXFiles(
+          [
+            XFile.fromData(
+              bytes,
+              mimeType: 'image/png',
+              name: 'arcform_card.png',
+            ),
+          ],
+          text: l10n.shareText,
+        );
+        return;
+      }
+
       final hasAccess = await Gal.hasAccess();
       if (!hasAccess) {
         await Gal.requestAccess();
@@ -81,6 +96,20 @@ class _ShareCardSheetState extends State<ShareCardSheet> {
       final byteData = await image?.toByteData(format: ui.ImageByteFormat.png);
       final bytes = byteData?.buffer.asUint8List();
       if (bytes == null) throw Exception('Poster render failed');
+
+      if (kIsWeb) {
+        await Share.shareXFiles(
+          [
+            XFile.fromData(
+              bytes,
+              mimeType: 'image/png',
+              name: 'arcform_card.png',
+            ),
+          ],
+          text: l10n.shareText,
+        );
+        return;
+      }
 
       final dir = await getTemporaryDirectory();
       final file = File(

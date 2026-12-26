@@ -21,10 +21,12 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final ImagePicker _picker = ImagePicker();
+  bool _isImportingVideo = false;
 
   Future<void> _openAnalyzeSheet() async {
+    if (_isImportingVideo) return;
     final l10n = AppLocalizations.of(context);
-    await showModalBottomSheet<void>(
+    final selected = await showModalBottomSheet<_AnalyzeOption>(
       context: context,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
@@ -63,10 +65,8 @@ class _HomePageState extends State<HomePage> {
                   iconColor: AppColors.primary,
                   title: l10n.pickFromGallery,
                   subtitle: l10n.pickFromGallerySub,
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _handleVideoSource(ImageSource.gallery);
-                  },
+                  onTap: () =>
+                      Navigator.of(sheetContext).pop(_AnalyzeOption.gallery),
                 ),
                 const SizedBox(height: 10),
                 _SheetOptionTile(
@@ -74,10 +74,8 @@ class _HomePageState extends State<HomePage> {
                   iconColor: AppColors.accent,
                   title: l10n.recordVideo,
                   subtitle: l10n.recordVideoSub,
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _handleVideoSource(ImageSource.camera);
-                  },
+                  onTap: () =>
+                      Navigator.of(sheetContext).pop(_AnalyzeOption.camera),
                 ),
                 const SizedBox(height: 10),
                 _SheetOptionTile(
@@ -85,16 +83,52 @@ class _HomePageState extends State<HomePage> {
                   iconColor: AppColors.amber,
                   title: l10n.demoShotOption,
                   subtitle: l10n.demoShotOptionSub,
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _runDemoShot();
-                  },
+                  onTap: () =>
+                      Navigator.of(sheetContext).pop(_AnalyzeOption.demo),
                 ),
               ],
             ),
           ),
         );
       },
+    );
+
+    if (!mounted || selected == null) return;
+    switch (selected) {
+      case _AnalyzeOption.gallery:
+        await _handleVideoSource(ImageSource.gallery);
+      case _AnalyzeOption.camera:
+        await _handleVideoSource(ImageSource.camera);
+      case _AnalyzeOption.demo:
+        await _runDemoShot();
+    }
+  }
+
+  Future<void> _showErrorDialog(AppLocalizations l10n, Object error) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(l10n.analysisFailedTitle),
+        content: Text(
+          error.toString(),
+          style: const TextStyle(color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _runDemoShot();
+            },
+            child: Text(l10n.tryDemoShot),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l10n.ok),
+          ),
+        ],
+      ),
     );
   }
 
@@ -111,19 +145,38 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _handleVideoSource(ImageSource source) async {
+    if (_isImportingVideo) return;
     final monetization = context.read<MonetizationService>();
     if (!monetization.canAnalyze) {
       context.push('/paywall');
       return;
     }
 
-    final XFile? file = await _picker.pickVideo(
-      source: source,
-      maxDuration: const Duration(seconds: 12),
-    );
-    if (file == null || !mounted) return;
-
     final l10n = AppLocalizations.of(context);
+    setState(() => _isImportingVideo = true);
+
+    XFile? file;
+    try {
+      // On iOS, PHPicker dismisses back to HomePage while copying/downloading
+      // the selected video asynchronously; keep _isImportingVideo active until
+      // it resolves and surface any PlatformException instead of failing silently.
+      file = await _picker.pickVideo(
+        source: source,
+        maxDuration:
+            source == ImageSource.camera ? const Duration(seconds: 12) : null,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isImportingVideo = false);
+        await _showErrorDialog(l10n, e);
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() => _isImportingVideo = false);
+    if (file == null) return;
+
     final settings = context.read<AppSettingsViewModel>();
     final homeVm = context.read<HomeViewModel>();
     final lang = Localizations.localeOf(context).languageCode;
@@ -132,6 +185,7 @@ class _HomePageState extends State<HomePage> {
       _AnalysisProgress(0.05, l10n.stageExtracting),
     );
 
+    var dialogShown = true;
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -200,35 +254,18 @@ class _HomePageState extends State<HomePage> {
       );
       await monetization.consumeFreeQuota();
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      if (dialogShown) {
+        dialogShown = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
       context.push('/analysis/${analysis.id}');
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          title: Text(l10n.analysisFailedTitle),
-          content: Text(
-            e.toString(),
-            style: const TextStyle(color: AppColors.textSecondary),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-                _runDemoShot();
-              },
-              child: Text(l10n.tryDemoShot),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(l10n.ok),
-            ),
-          ],
-        ),
-      );
+      if (dialogShown) {
+        dialogShown = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      await _showErrorDialog(l10n, e);
     } finally {
       progressNotifier.dispose();
     }
@@ -305,6 +342,55 @@ class _HomePageState extends State<HomePage> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
                 children: [
+                  if (_isImportingVideo) ...[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: AppColors.accent.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: AppColors.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.importingVideo,
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  l10n.importingVideoHint,
+                                  style: const TextStyle(
+                                    color: AppColors.textSecondary,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   _buildHeroCta(l10n),
                   const SizedBox(height: 16),
                   _buildStatsRow(l10n, homeVm),
@@ -384,7 +470,7 @@ class _HomePageState extends State<HomePage> {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: _openAnalyzeSheet,
+                  onPressed: _isImportingVideo ? null : _openAnalyzeSheet,
                   icon: const Icon(Icons.add_a_photo_rounded, size: 18),
                   label: Text(l10n.analyzeAShot),
                 ),
@@ -606,6 +692,8 @@ class _HomePageState extends State<HomePage> {
     );
   }
 }
+
+enum _AnalyzeOption { gallery, camera, demo }
 
 class _AnalysisProgress {
   final double value;

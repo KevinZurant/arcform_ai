@@ -294,7 +294,7 @@ class CloudGeminiCoachService implements AiCoachService {
 
     try {
       final keyframesBase64 = <String>[];
-      if (keyframeImagePaths != null) {
+      if (!kIsWeb && keyframeImagePaths != null) {
         for (final path in keyframeImagePaths.take(3)) {
           final file = File(path);
           if (await file.exists()) {

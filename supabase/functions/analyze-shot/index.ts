@@ -1,10 +1,14 @@
 // Supabase Edge Function: analyze-shot
-// Proxies basketball shooting keyframes + MediaPipe geometry JSON to Gemini 2.5 Flash
-// so API keys are NEVER shipped inside the Flutter client.
+// Universal OpenAI-compatible multi-model adapter.
+// Supports Qwen-VL (DashScope), DeepSeek, Gemini 2.5 Flash, OpenRouter, etc.
+// Switch providers anytime via Supabase secrets—no Flutter rebuild required.
 //
-// Deploy:
-//   supabase secrets set GEMINI_API_KEY=your_key_here
-//   supabase functions deploy analyze-shot
+// Required secret:
+//   AI_API_KEY       (falls back to GEMINI_API_KEY if unset)
+// Optional secrets:
+//   AI_BASE_URL      (default: https://generativelanguage.googleapis.com/v1beta/openai)
+//   AI_MODEL         (default: gemini-2.5-flash)
+//   AI_SUPPORTS_VISION ("true" | "false"; auto-false when model matches /deepseek/i)
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -39,6 +43,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function stripMarkdownJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenced ? fenced[1].trim() : trimmed;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: CORS_HEADERS });
@@ -47,10 +57,23 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
-  const apiKey = Deno.env.get('GEMINI_API_KEY');
+  const apiKey = Deno.env.get('AI_API_KEY') ?? Deno.env.get('GEMINI_API_KEY');
   if (!apiKey) {
-    return jsonResponse({ error: 'Missing GEMINI_API_KEY secret' }, 500);
+    return jsonResponse({ error: 'Missing AI_API_KEY (or GEMINI_API_KEY) secret' }, 500);
   }
+
+  const rawBaseUrl =
+    Deno.env.get('AI_BASE_URL') ??
+    'https://generativelanguage.googleapis.com/v1beta/openai';
+  const baseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
+  const model = (Deno.env.get('AI_MODEL') ?? 'gemini-2.5-flash').trim();
+  const visionFlag = Deno.env.get('AI_SUPPORTS_VISION')?.trim().toLowerCase();
+  const supportsVision =
+    visionFlag === 'true'
+      ? true
+      : visionFlag === 'false'
+        ? false
+        : !/deepseek/i.test(model);
 
   let payload: RequestPayload;
   try {
@@ -63,10 +86,12 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Missing metrics payload' }, 400);
   }
 
-  const lang = (payload.languageCode ?? 'en').startsWith('zh') ? 'Chinese (Simplified)' : 'English';
+  const lang = (payload.languageCode ?? 'en').startsWith('zh')
+    ? 'Chinese (Simplified)'
+    : 'English';
   const hand = payload.hand === 'left' ? 'left-handed' : 'right-handed';
   const keyframes = Array.isArray(payload.keyframesBase64)
-    ? payload.keyframesBase64.slice(0, 3)
+    ? payload.keyframesBase64.filter((item) => typeof item === 'string' && item.length > 0).slice(0, 3)
     : [];
 
   const systemPrompt = `You are an elite NBA shooting coach analyzing a ${hand} shooter.
@@ -79,62 +104,72 @@ Respond ONLY in ${lang} with valid JSON matching this exact schema:
   "improvements": string[] (1-2 highest-impact mechanical fixes),
   "drills": [{ "title": string, "duration": string, "instructions": string }] (exactly 2 drills),
   "proBenchmarkNote": string (brief comparison to modern high-release ranges),
-  "source": "gemini"
+  "source": "cloud"
 }
 
-Trust the measured MediaPipe angles below—never invent contradictory degree measurements.
-If keyframes are attached (order: Set Point, Release, Follow-Through), also mention visible wrist snap, balance, or guide-hand habits.`;
+Trust the measured MediaPipe angles—never invent contradictory degree measurements.
+If keyframes are attached (order: Set Point, Release, Follow-Through), also note visible wrist snap, balance, or guide-hand habits.`;
 
-  const parts: Array<Record<string, unknown>> = [
-    { text: systemPrompt },
-    { text: `Measured biomechanics JSON:\n${JSON.stringify(payload.metrics, null, 2)}` },
-  ];
+  const metricsPrompt = `Measured biomechanics JSON:\n${JSON.stringify(payload.metrics, null, 2)}`;
 
-  for (const base64Image of keyframes) {
-    if (typeof base64Image === 'string' && base64Image.length > 0) {
-      parts.push({
-        inlineData: {
-          mimeType: 'image/jpeg',
-          data: base64Image,
-        },
-      });
-    }
-  }
-
-  const geminiUrl =
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const userContent =
+    supportsVision && keyframes.length > 0
+      ? [
+          { type: 'text', text: metricsPrompt },
+          ...keyframes.map((base64Image) => ({
+            type: 'image_url',
+            image_url: { url: `data:image/jpeg;base64,${base64Image}` },
+          })),
+        ]
+      : metricsPrompt;
 
   try {
-    const geminiRes = await fetch(geminiUrl, {
+    const upstreamRes = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
       body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-        },
+        model,
+        temperature: 0.3,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
       }),
     });
 
-    if (!geminiRes.ok) {
-      const errorText = await geminiRes.text();
+    if (!upstreamRes.ok) {
+      const errorText = await upstreamRes.text();
       return jsonResponse(
-        { error: `Gemini upstream error (${geminiRes.status})`, details: errorText.slice(0, 500) },
+        {
+          error: `AI upstream error (${upstreamRes.status})`,
+          model,
+          details: errorText.slice(0, 500),
+        },
         502,
       );
     }
 
-    const data = await geminiRes.json();
-    const rawText: string | undefined =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const data = await upstreamRes.json();
+    const rawContent: unknown = data?.choices?.[0]?.message?.content;
+    const rawText =
+      typeof rawContent === 'string'
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent
+              .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+              .join('')
+          : '';
 
     if (!rawText) {
-      return jsonResponse({ error: 'Empty response from Gemini' }, 502);
+      return jsonResponse({ error: 'Empty response from AI model', model }, 502);
     }
 
-    const report = JSON.parse(rawText);
-    report.source = 'gemini';
+    const report = JSON.parse(stripMarkdownJsonFence(rawText));
+    report.source = 'cloud';
     if (typeof report.overallScore !== 'number') {
       report.overallScore = payload.metrics.formScore;
     }
@@ -142,7 +177,7 @@ If keyframes are attached (order: Set Point, Release, Follow-Through), also ment
     return jsonResponse(report, 200);
   } catch (err) {
     return jsonResponse(
-      { error: 'Failed to analyze shot', details: String(err) },
+      { error: 'Failed to analyze shot', model, details: String(err) },
       500,
     );
   }

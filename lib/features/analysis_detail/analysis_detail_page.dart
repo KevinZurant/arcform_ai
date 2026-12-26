@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -66,7 +67,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     _frameIndex = shot.metrics.releaseIndex.clamp(0, shot.frames.length - 1);
 
     final videoPath = shot.videoPath;
-    if (!shot.isDemo && videoPath != null && File(videoPath).existsSync()) {
+    if (!kIsWeb && !shot.isDemo && videoPath != null && File(videoPath).existsSync()) {
       await _initVideoPlayer(File(videoPath), shot);
     } else {
       _initDemoAnimator(shot);

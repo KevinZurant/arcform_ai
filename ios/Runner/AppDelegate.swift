@@ -34,10 +34,22 @@ final class VideoFrameExtractor {
       }
       guard
         let args = call.arguments as? [String: Any],
-        let videoPath = args["videoPath"] as? String,
-        FileManager.default.fileExists(atPath: videoPath)
+        let rawPath = args["videoPath"] as? String
       else {
-        result(FlutterError(code: "INVALID_PATH", message: "Video file does not exist.", details: nil))
+        result(FlutterError(code: "INVALID_PATH", message: "Missing video path.", details: nil))
+        return
+      }
+
+      let resolvedURL: URL
+      if rawPath.hasPrefix("file://"), let fileURL = URL(string: rawPath) {
+        resolvedURL = fileURL
+      } else {
+        resolvedURL = URL(fileURLWithPath: rawPath)
+      }
+      let videoPath = resolvedURL.path
+
+      guard FileManager.default.fileExists(atPath: videoPath) else {
+        result(FlutterError(code: "INVALID_PATH", message: "Video file does not exist: \(videoPath)", details: nil))
         return
       }
 
@@ -102,7 +114,11 @@ final class VideoFrameExtractor {
       }
 
       DispatchQueue.main.async {
-        result(frames)
+        if frames.isEmpty {
+          result(FlutterError(code: "NO_FRAMES", message: "Could not decode frames from this video format.", details: nil))
+        } else {
+          result(frames)
+        }
       }
     }
   }

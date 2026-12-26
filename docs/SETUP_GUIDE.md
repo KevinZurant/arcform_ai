@@ -63,19 +63,35 @@ flutter run
 
 ---
 
-## 5. Enable Real Cloud AI Coach (Supabase + Gemini 2.5 Flash)
-When you are ready to get your API keys:
-1. Create a free API key in **Google AI Studio** (`GEMINI_API_KEY`).
-2. Create a free project on **Supabase** (https://supabase.com).
-3. Install Supabase CLI (`scoop install supabase` or `npm i -g supabase`) and deploy:
+## 5. Enable Cloud AI Coach (Supabase + Qwen-VL / DeepSeek / Gemini)
+`supabase/functions/analyze-shot/index.ts` is a universal OpenAI-compatible adapter—switch models anytime via Supabase secrets without rebuilding the Flutter app:
+
+1. Create a free project on **Supabase** (https://supabase.com).
+2. Install Supabase CLI (`scoop install supabase` or `npm i -g supabase`) and deploy:
    ```powershell
    supabase login
    supabase link --project-ref YOUR_PROJECT_REF
-   supabase secrets set GEMINI_API_KEY=your_key_here
    supabase functions deploy analyze-shot --no-verify-jwt
    ```
    *(Enable JWT verification / Supabase Auth before scaling publicly.)*
-4. Open **ArcForm → Settings → Supabase Function URL** and paste `https://YOUR_PROJECT_REF.supabase.co` (or inject it via `--dart-define=SUPABASE_URL=...`).
+3. Pick **one** provider preset and run `supabase secrets set`:
+   - **Qwen-VL (DashScope China):**
+     ```powershell
+     supabase secrets set AI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1 AI_MODEL=qwen-vl-plus AI_SUPPORTS_VISION=true AI_API_KEY=your_key
+     ```
+   - **Qwen-VL (DashScope International / Overseas):**
+     ```powershell
+     supabase secrets set AI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1 AI_MODEL=qwen-vl-plus AI_SUPPORTS_VISION=true AI_API_KEY=your_key
+     ```
+   - **DeepSeek (text-only angles analysis):**
+     ```powershell
+     supabase secrets set AI_BASE_URL=https://api.deepseek.com/v1 AI_MODEL=deepseek-chat AI_SUPPORTS_VISION=false AI_API_KEY=your_key
+     ```
+   - **Gemini 2.5 Flash (default overseas vision coach):**
+     ```powershell
+     supabase secrets set AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai AI_MODEL=gemini-2.5-flash AI_SUPPORTS_VISION=true AI_API_KEY=your_key
+     ```
+4. Open **ArcForm → Settings → Supabase Project URL** and paste `https://YOUR_PROJECT_REF.supabase.co` (or inject it via `--dart-define=SUPABASE_URL=...`).
 
 ---
 

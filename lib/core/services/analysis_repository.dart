@@ -18,6 +18,10 @@ class AnalysisRepository {
 
   Future<void> init() async {
     if (_db != null || _useMemoryOnly) return;
+    if (kIsWeb) {
+      _useMemoryOnly = true;
+      return;
+    }
     try {
       final dbPath = await getDatabasesPath();
       final fullPath = p.join(dbPath, 'arcform.db');

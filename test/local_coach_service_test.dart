@@ -1,3 +1,4 @@
+import 'package:arcform_ai/core/models/ai_coach_report.dart';
 import 'package:arcform_ai/core/models/shooting_hand.dart';
 import 'package:arcform_ai/core/models/shot_metrics.dart';
 import 'package:arcform_ai/core/services/ai_coach_service.dart';
@@ -64,6 +65,15 @@ void main() {
       expect(zhReport.shotStyleSummary, contains('二段式'));
       expect(zhReport.improvements, isNotEmpty);
       expect(zhReport.drills.length, 2);
+    });
+
+    test('AiCoachReport.isCloudAi detects cloud and legacy gemini sources', () {
+      final local = AiCoachReport.fromJson(const {'source': 'local'});
+      final cloud = AiCoachReport.fromJson(const {'source': 'cloud'});
+      final gemini = AiCoachReport.fromJson(const {'source': 'gemini'});
+      expect(local.isCloudAi, isFalse);
+      expect(cloud.isCloudAi, isTrue);
+      expect(gemini.isCloudAi, isTrue);
     });
   });
 }
