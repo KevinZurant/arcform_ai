@@ -1,0 +1,955 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:video_player/video_player.dart';
+
+import '../../app/l10n/app_localizations.dart';
+import '../../app/theme.dart';
+import '../../core/models/shot_analysis.dart';
+import '../../core/services/analysis_repository.dart';
+import '../home/home_viewmodel.dart';
+import '../playback_hud/pose_hud_painter.dart';
+import '../share_export/share_card_sheet.dart';
+
+class AnalysisDetailPage extends StatefulWidget {
+  final String analysisId;
+
+  const AnalysisDetailPage({
+    super.key,
+    required this.analysisId,
+  });
+
+  @override
+  State<AnalysisDetailPage> createState() => _AnalysisDetailPageState();
+}
+
+class _AnalysisDetailPageState extends State<AnalysisDetailPage>
+    with SingleTickerProviderStateMixin {
+  ShotAnalysis? _analysis;
+  bool _loading = true;
+  int _frameIndex = 0;
+  double _speed = 0.5;
+  bool _showHud = true;
+  bool _isPlaying = false;
+
+  VideoPlayerController? _videoController;
+  AnimationController? _demoController;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAnalysis();
+  }
+
+  @override
+  void dispose() {
+    _videoController?.removeListener(_onVideoTick);
+    _videoController?.dispose();
+    _demoController?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadAnalysis() async {
+    final homeVm = context.read<HomeViewModel>();
+    var shot = homeVm.findById(widget.analysisId);
+    shot ??= await context.read<AnalysisRepository>().getById(widget.analysisId);
+
+    if (!mounted) return;
+    if (shot == null) {
+      setState(() => _loading = false);
+      return;
+    }
+
+    _analysis = shot;
+    _frameIndex = shot.metrics.releaseIndex.clamp(0, shot.frames.length - 1);
+
+    final videoPath = shot.videoPath;
+    if (!shot.isDemo && videoPath != null && File(videoPath).existsSync()) {
+      await _initVideoPlayer(File(videoPath), shot);
+    } else {
+      _initDemoAnimator(shot);
+    }
+
+    if (mounted) {
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _initVideoPlayer(File file, ShotAnalysis shot) async {
+    final controller = VideoPlayerController.file(file);
+    try {
+      await controller.initialize();
+      await controller.setLooping(true);
+      await controller.setPlaybackSpeed(_speed);
+      final targetMs = shot.frames[_frameIndex].timestampMs;
+      await controller.seekTo(Duration(milliseconds: targetMs));
+      controller.addListener(_onVideoTick);
+      _videoController = controller;
+    } catch (_) {
+      await controller.dispose();
+      _initDemoAnimator(shot);
+    }
+  }
+
+  void _initDemoAnimator(ShotAnalysis shot) {
+    final totalMs = shot.frames.isEmpty ? 1500 : shot.frames.last.timestampMs;
+    final durationMs = (totalMs / _speed).round().clamp(400, 12000);
+    _demoController = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: durationMs),
+    )..addListener(() {
+        final frames = _analysis?.frames;
+        if (frames == null || frames.isEmpty) return;
+        final idx = (_demoController!.value * (frames.length - 1))
+            .round()
+            .clamp(0, frames.length - 1);
+        if (idx != _frameIndex && mounted) {
+          setState(() => _frameIndex = idx);
+        }
+      });
+
+    if (shot.frames.length > 1) {
+      _demoController!.value = _frameIndex / (shot.frames.length - 1);
+    }
+  }
+
+  void _onVideoTick() {
+    final controller = _videoController;
+    final frames = _analysis?.frames;
+    if (controller == null || frames == null || frames.isEmpty) return;
+    final posMs = controller.value.position.inMilliseconds;
+    var closestIdx = 0;
+    var minDiff = (frames.first.timestampMs - posMs).abs();
+    for (var i = 1; i < frames.length; i++) {
+      final diff = (frames[i].timestampMs - posMs).abs();
+      if (diff < minDiff) {
+        minDiff = diff;
+        closestIdx = i;
+      }
+    }
+    if (closestIdx != _frameIndex && mounted) {
+      setState(() => _frameIndex = closestIdx);
+    }
+    if (_isPlaying != controller.value.isPlaying && mounted) {
+      setState(() => _isPlaying = controller.value.isPlaying);
+    }
+  }
+
+  void _togglePlay() {
+    final video = _videoController;
+    if (video != null) {
+      if (video.value.isPlaying) {
+        video.pause();
+        setState(() => _isPlaying = false);
+      } else {
+        video.setPlaybackSpeed(_speed);
+        video.play();
+        setState(() => _isPlaying = true);
+      }
+      return;
+    }
+
+    final anim = _demoController;
+    if (anim != null) {
+      if (anim.isAnimating) {
+        anim.stop();
+        setState(() => _isPlaying = false);
+      } else {
+        anim.repeat();
+        setState(() => _isPlaying = true);
+      }
+    }
+  }
+
+  void _setSpeed(double newSpeed) {
+    setState(() => _speed = newSpeed);
+    _videoController?.setPlaybackSpeed(newSpeed);
+    final anim = _demoController;
+    final shot = _analysis;
+    if (anim != null && shot != null && shot.frames.isNotEmpty) {
+      final totalMs = shot.frames.last.timestampMs;
+      final durationMs = (totalMs / newSpeed).round().clamp(400, 12000);
+      final current = anim.value;
+      final wasPlaying = anim.isAnimating;
+      anim.duration = Duration(milliseconds: durationMs);
+      anim.value = current;
+      if (wasPlaying) anim.repeat();
+    }
+  }
+
+  void _jumpToFrame(int index) {
+    final shot = _analysis;
+    if (shot == null || shot.frames.isEmpty) return;
+    final clamped = index.clamp(0, shot.frames.length - 1);
+    setState(() => _frameIndex = clamped);
+
+    final video = _videoController;
+    if (video != null) {
+      video.pause();
+      video.seekTo(Duration(milliseconds: shot.frames[clamped].timestampMs));
+      setState(() => _isPlaying = false);
+      return;
+    }
+
+    final anim = _demoController;
+    if (anim != null && shot.frames.length > 1) {
+      anim.stop();
+      anim.value = clamped / (shot.frames.length - 1);
+      setState(() => _isPlaying = false);
+    }
+  }
+
+  String _phaseLabel(AppLocalizations l10n, ShotAnalysis shot) {
+    if ((_frameIndex - shot.metrics.setPointIndex).abs() <= 1) {
+      return l10n.phaseSetPoint;
+    }
+    if ((_frameIndex - shot.metrics.releaseIndex).abs() <= 1) {
+      return l10n.phaseRelease;
+    }
+    if ((_frameIndex - shot.metrics.followThroughIndex).abs() <= 1) {
+      return l10n.phaseFollowThrough;
+    }
+    return l10n.phaseLive;
+  }
+
+  Color _phaseColor(ShotAnalysis shot) {
+    if ((_frameIndex - shot.metrics.setPointIndex).abs() <= 1) {
+      return AppColors.primary;
+    }
+    if ((_frameIndex - shot.metrics.releaseIndex).abs() <= 1) {
+      return AppColors.accent;
+    }
+    if ((_frameIndex - shot.metrics.followThroughIndex).abs() <= 1) {
+      return AppColors.amber;
+    }
+    return AppColors.textSecondary;
+  }
+
+  Future<void> _confirmDelete(AppLocalizations l10n) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(l10n.deleteShot),
+        content: Text(l10n.deleteShotConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(
+              l10n.delete,
+              style: const TextStyle(color: AppColors.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted && _analysis != null) {
+      await context.read<HomeViewModel>().deleteAnalysis(_analysis!.id);
+      if (mounted) context.go('/');
+    }
+  }
+
+  Future<void> _updateResult(bool isMade) async {
+    final shot = _analysis;
+    if (shot == null) return;
+    final nextValue = shot.isMade == isMade ? null : isMade;
+    await context.read<HomeViewModel>().updateShotResult(shot.id, nextValue);
+    setState(() {
+      _analysis = nextValue == null
+          ? shot.copyWith(clearIsMade: true)
+          : shot.copyWith(isMade: nextValue);
+    });
+  }
+
+  void _openShareSheet(ShotAnalysis shot) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => ShareCardSheet(analysis: shot),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    final shot = _analysis;
+    if (shot == null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(l10n.analysisTitle)),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l10n.shotNotFound),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () => context.go('/'),
+                child: Text(l10n.backHome),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          shot.title,
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+        ),
+        actions: [
+          IconButton(
+            onPressed: () => _openShareSheet(shot),
+            icon: const Icon(Icons.ios_share_rounded),
+            tooltip: l10n.shareCard,
+          ),
+          IconButton(
+            onPressed: () => _confirmDelete(l10n),
+            icon: const Icon(Icons.delete_outline_rounded),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+        children: [
+          _buildHudStage(l10n, shot),
+          const SizedBox(height: 12),
+          _buildPlaybackControls(l10n, shot),
+          const SizedBox(height: 20),
+          _buildReportHeader(l10n, shot),
+          const SizedBox(height: 16),
+          _buildMetricsGrid(l10n, shot),
+          const SizedBox(height: 18),
+          _buildListCard(
+            title: l10n.strengthsTitle,
+            items: shot.report.strengths,
+            icon: Icons.check_circle_rounded,
+            accent: AppColors.accent,
+          ),
+          const SizedBox(height: 12),
+          _buildListCard(
+            title: l10n.fixesTitle,
+            items: shot.report.improvements,
+            icon: Icons.trending_up_rounded,
+            accent: AppColors.primary,
+          ),
+          const SizedBox(height: 12),
+          _buildDrillsCard(l10n, shot),
+          const SizedBox(height: 16),
+          _buildResultToggle(l10n, shot),
+          const SizedBox(height: 12),
+          Text(
+            shot.report.proBenchmarkNote,
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 11,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => _openShareSheet(shot),
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: Text(l10n.shareCard),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHudStage(AppLocalizations l10n, ShotAnalysis shot) {
+    final currentFrame = shot.frames.isNotEmpty
+        ? shot.frames[_frameIndex.clamp(0, shot.frames.length - 1)]
+        : null;
+    final hasVideo = _videoController != null &&
+        _videoController!.value.isInitialized;
+
+    return AspectRatio(
+      aspectRatio: 9 / 12,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (hasVideo)
+                FittedBox(
+                  fit: BoxFit.contain,
+                  child: SizedBox(
+                    width: _videoController!.value.size.width,
+                    height: _videoController!.value.size.height,
+                    child: VideoPlayer(_videoController!),
+                  ),
+                ),
+              if (currentFrame != null)
+                CustomPaint(
+                  painter: PoseHudPainter(
+                    frame: currentFrame,
+                    shootingHand: shot.shootingHand,
+                    showHud: _showHud,
+                    showGrid: !hasVideo,
+                    phaseLabel: _phaseLabel(l10n, shot),
+                    phaseColor: _phaseColor(shot),
+                  ),
+                ),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: GestureDetector(
+                  onTap: () => setState(() => _showHud = !_showHud),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: _showHud ? AppColors.accent : AppColors.border,
+                      ),
+                    ),
+                    child: Text(
+                      _showHud ? l10n.hudOn : l10n.hudOff,
+                      style: TextStyle(
+                        color: _showHud
+                            ? AppColors.accent
+                            : AppColors.textSecondary,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (currentFrame != null)
+                Positioned(
+                  bottom: 12,
+                  right: 12,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${(currentFrame.timestampMs / 1000).toStringAsFixed(2)}s',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlaybackControls(AppLocalizations l10n, ShotAnalysis shot) {
+    final maxIdx = shot.frames.isEmpty ? 0 : shot.frames.length - 1;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        children: [
+          if (maxIdx > 0)
+            Slider(
+              value: _frameIndex.toDouble().clamp(0, maxIdx.toDouble()),
+              min: 0,
+              max: maxIdx.toDouble(),
+              divisions: maxIdx,
+              onChanged: (v) => _jumpToFrame(v.round()),
+            ),
+          Row(
+            children: [
+              IconButton.filled(
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: _togglePlay,
+                icon: Icon(
+                  _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                ),
+              ),
+              const SizedBox(width: 8),
+              ...[0.25, 0.5, 1.0].map(
+                (s) => Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _MiniChip(
+                    label: '${s == 1.0 ? '1' : s}x',
+                    active: _speed == s,
+                    onTap: () => _setSpeed(s),
+                  ),
+                ),
+              ),
+              const Spacer(),
+              _MiniChip(
+                label: l10n.setShort,
+                active: (_frameIndex - shot.metrics.setPointIndex).abs() <= 1,
+                accent: AppColors.primary,
+                onTap: () => _jumpToFrame(shot.metrics.setPointIndex),
+              ),
+              const SizedBox(width: 6),
+              _MiniChip(
+                label: l10n.relShort,
+                active: (_frameIndex - shot.metrics.releaseIndex).abs() <= 1,
+                accent: AppColors.accent,
+                onTap: () => _jumpToFrame(shot.metrics.releaseIndex),
+              ),
+              const SizedBox(width: 6),
+              _MiniChip(
+                label: l10n.ftShort,
+                active:
+                    (_frameIndex - shot.metrics.followThroughIndex).abs() <= 1,
+                accent: AppColors.amber,
+                onTap: () => _jumpToFrame(shot.metrics.followThroughIndex),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReportHeader(AppLocalizations l10n, ShotAnalysis shot) {
+    final score = shot.report.overallScore;
+    final color = score >= 85
+        ? AppColors.accent
+        : (score >= 70 ? AppColors.amber : AppColors.danger);
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 78,
+            height: 78,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CircularProgressIndicator(
+                  value: score / 100,
+                  strokeWidth: 7,
+                  color: color,
+                  backgroundColor: AppColors.surfaceElevated,
+                ),
+                Center(
+                  child: Text(
+                    '$score',
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: (shot.report.isCloudAi
+                            ? AppColors.accent
+                            : AppColors.primary)
+                        .withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    shot.report.isCloudAi
+                        ? l10n.geminiCoachBadge
+                        : l10n.localCoachBadge,
+                    style: TextStyle(
+                      color: shot.report.isCloudAi
+                          ? AppColors.accent
+                          : AppColors.primary,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  shot.report.headline,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    height: 1.25,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  shot.report.shotStyleSummary,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricsGrid(AppLocalizations l10n, ShotAnalysis shot) {
+    final m = shot.metrics;
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 1.55,
+      children: [
+        _MetricCard(
+          label: l10n.metricSetElbow,
+          value: '${m.setElbowAngle.toStringAsFixed(0)}°',
+          ideal: '${l10n.targetLabel} 80°–110°',
+          isGood: m.setElbowAngle >= 80 && m.setElbowAngle <= 110,
+        ),
+        _MetricCard(
+          label: l10n.metricReleaseExt,
+          value: '${m.releaseExtensionAngle.toStringAsFixed(0)}°',
+          ideal: '${l10n.targetLabel} 155°–178°',
+          isGood: m.releaseExtensionAngle >= 155,
+        ),
+        _MetricCard(
+          label: l10n.metricKneeLoad,
+          value: m.kneeBendAngle != null
+              ? '${m.kneeBendAngle!.toStringAsFixed(0)}°'
+              : l10n.notVisible,
+          ideal: '${l10n.targetLabel} 115°–145°',
+          isGood: m.kneeBendAngle != null &&
+              m.kneeBendAngle! >= 115 &&
+              m.kneeBendAngle! <= 145,
+        ),
+        _MetricCard(
+          label: l10n.metricTorsoLean,
+          value: m.torsoLeanAngle != null
+              ? '${m.torsoLeanAngle!.toStringAsFixed(0)}°'
+              : l10n.notVisible,
+          ideal: '${l10n.targetLabel} ≤ 12°',
+          isGood: m.torsoLeanAngle != null && m.torsoLeanAngle! <= 12,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildListCard({
+    required String title,
+    required List<String> items,
+    required IconData icon,
+    required Color accent,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              color: accent,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 12),
+          ...items.map(
+            (text) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, color: accent, size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      text,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 13.5,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDrillsCard(AppLocalizations l10n, ShotAnalysis shot) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.drillsTitle,
+            style: const TextStyle(
+              color: AppColors.amber,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 12),
+          ...shot.report.drills.map(
+            (drill) => Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          drill.title,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        drill.duration,
+                        style: const TextStyle(
+                          color: AppColors.amber,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    drill.instructions,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResultToggle(AppLocalizations l10n, ShotAnalysis shot) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              l10n.markResultTitle,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          _MiniChip(
+            label: l10n.missed,
+            active: shot.isMade == false,
+            accent: AppColors.danger,
+            onTap: () => _updateResult(false),
+          ),
+          const SizedBox(width: 8),
+          _MiniChip(
+            label: l10n.made,
+            active: shot.isMade == true,
+            accent: AppColors.accent,
+            onTap: () => _updateResult(true),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final String ideal;
+  final bool isGood;
+
+  const _MetricCard({
+    required this.label,
+    required this.value,
+    required this.ideal,
+    required this.isGood,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isGood ? AppColors.accent : AppColors.amber;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isGood
+              ? AppColors.accent.withValues(alpha: 0.35)
+              : AppColors.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              color: accent,
+              fontSize: 26,
+              fontWeight: FontWeight.w900,
+              height: 1.0,
+            ),
+          ),
+          Text(
+            ideal,
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 11,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniChip extends StatelessWidget {
+  final String label;
+  final bool active;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _MiniChip({
+    required this.label,
+    required this.active,
+    this.accent = AppColors.primary,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: active
+              ? accent.withValues(alpha: 0.22)
+              : AppColors.surfaceElevated,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active ? accent : AppColors.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? accent : AppColors.textSecondary,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+  }
+}
