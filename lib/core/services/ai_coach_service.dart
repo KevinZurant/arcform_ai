@@ -261,7 +261,40 @@ class LocalRuleBasedCoachService implements AiCoachService {
   }
 }
 
-/// Calls the Supabase Edge Function (`analyze-shot`) powered by Gemini 2.5 Flash.
+/// Strips accidental trailing Supabase path segments such as `/rest/v1/` or
+/// `/functions/v1/analyze-shot` so users can paste any project URL safely.
+String normalizeSupabaseBaseUrl(String raw) {
+  var cleaned = raw.trim().replaceAll(RegExp(r'/+$'), '');
+  for (final suffix in const [
+    '/functions/v1/analyze-shot',
+    '/functions/v1',
+    '/rest/v1',
+  ]) {
+    if (cleaned.toLowerCase().endsWith(suffix)) {
+      cleaned = cleaned.substring(0, cleaned.length - suffix.length);
+      cleaned = cleaned.replaceAll(RegExp(r'/+$'), '');
+    }
+  }
+  return cleaned;
+}
+
+/// Diagnostic result returned by [CloudGeminiCoachService.testConnection].
+class ConnectionTestResult {
+  final bool ok;
+  final int? statusCode;
+  final String message;
+  final String? sampleHeadline;
+
+  const ConnectionTestResult({
+    required this.ok,
+    this.statusCode,
+    required this.message,
+    this.sampleHeadline,
+  });
+}
+
+/// Calls the Supabase Edge Function (`analyze-shot`) powered by any configured
+/// OpenAI-compatible model (Qwen-VL, Gemini 2.5 Flash, DeepSeek, etc.).
 /// Safely falls back to [LocalRuleBasedCoachService] whenever [supabaseUrl] is
 /// empty or a network error occurs.
 class CloudGeminiCoachService implements AiCoachService {
@@ -275,6 +308,95 @@ class CloudGeminiCoachService implements AiCoachService {
     AiCoachService? fallback,
   }) : _fallback = fallback ?? LocalRuleBasedCoachService();
 
+  Map<String, String> _buildHeaders() => <String, String>{
+        'Content-Type': 'application/json',
+        if (anonKey != null && anonKey!.isNotEmpty) ...{
+          'apikey': anonKey!,
+          'Authorization': 'Bearer $anonKey',
+        },
+      };
+
+  /// Sends a lightweight sample payload (no images) to verify that the
+  /// Edge Function is reachable, unblocked, and returning valid JSON.
+  Future<ConnectionTestResult> testConnection({
+    required String languageCode,
+  }) async {
+    final baseUrl = normalizeSupabaseBaseUrl(supabaseUrl);
+    if (baseUrl.isEmpty) {
+      return ConnectionTestResult(
+        ok: false,
+        message: languageCode.startsWith('zh')
+            ? '请先输入 Supabase 项目地址。'
+            : 'Please enter your Supabase project URL first.',
+      );
+    }
+
+    final uri = Uri.parse('$baseUrl/functions/v1/analyze-shot');
+    const sampleMetrics = ShotMetrics(
+      setPointIndex: 15,
+      releaseIndex: 22,
+      followThroughIndex: 27,
+      setElbowAngle: 94.0,
+      releaseExtensionAngle: 164.0,
+      kneeBendAngle: 129.0,
+      torsoLeanAngle: 5.0,
+      releaseTempoMs: 350,
+      formScore: 93,
+      shotStyle: ShotStyle.oneMotion,
+    );
+
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: _buildHeaders(),
+            body: jsonEncode({
+              'metrics': sampleMetrics.toJson(),
+              'hand': ShootingHand.right.apiValue,
+              'languageCode': languageCode,
+              'keyframesBase64': const <String>[],
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final code = response.statusCode;
+      if (code >= 200 && code < 300) {
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        final report = AiCoachReport.fromJson(decoded);
+        return ConnectionTestResult(
+          ok: true,
+          statusCode: code,
+          message: 'HTTP $code',
+          sampleHeadline: report.headline,
+        );
+      }
+
+      final snippet = response.body.trim();
+      final shortBody =
+          snippet.length > 180 ? '${snippet.substring(0, 180)}...' : snippet;
+      final hint = switch (code) {
+        401 => languageCode.startsWith('zh')
+            ? '鉴权拦截：请在 Supabase 后台关闭 analyze-shot 的 Enforce JWT Verification。'
+            : 'Auth rejected: disable Enforce JWT Verification on analyze-shot in Supabase.',
+        404 => languageCode.startsWith('zh')
+            ? '未找到函数：请确认 URL 正确且已部署 analyze-shot。'
+            : 'Function not found: verify the project URL and deploy analyze-shot.',
+        _ => shortBody.isEmpty ? 'Unexpected server response.' : shortBody,
+      };
+
+      return ConnectionTestResult(
+        ok: false,
+        statusCode: code,
+        message: 'HTTP $code — $hint',
+      );
+    } catch (e) {
+      return ConnectionTestResult(
+        ok: false,
+        message: '$e',
+      );
+    }
+  }
+
   @override
   Future<AiCoachReport> generateReport({
     required ShotMetrics metrics,
@@ -282,8 +404,8 @@ class CloudGeminiCoachService implements AiCoachService {
     required String languageCode,
     List<String>? keyframeImagePaths,
   }) async {
-    final trimmed = supabaseUrl.trim();
-    if (trimmed.isEmpty) {
+    final baseUrl = normalizeSupabaseBaseUrl(supabaseUrl);
+    if (baseUrl.isEmpty) {
       return _fallback.generateReport(
         metrics: metrics,
         hand: hand,
@@ -304,19 +426,11 @@ class CloudGeminiCoachService implements AiCoachService {
         }
       }
 
-      final uri = Uri.parse('${trimmed.replaceAll(RegExp(r'/+$'), '')}/functions/v1/analyze-shot');
-      final headers = <String, String>{
-        'Content-Type': 'application/json',
-        if (anonKey != null && anonKey!.isNotEmpty) ...{
-          'apikey': anonKey!,
-          'Authorization': 'Bearer $anonKey',
-        },
-      };
-
+      final uri = Uri.parse('$baseUrl/functions/v1/analyze-shot');
       final response = await http
           .post(
             uri,
-            headers: headers,
+            headers: _buildHeaders(),
             body: jsonEncode({
               'metrics': metrics.toJson(),
               'hand': hand.apiValue,

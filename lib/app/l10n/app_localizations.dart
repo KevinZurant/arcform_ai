@@ -230,6 +230,14 @@ class AppLocalizations {
       );
   String get save => _t('Save', '保存');
   String get saved => _t('Saved', '已保存');
+  String get testConnection => _t('Test Connection', '测试连接');
+  String get testingConnection => _t('Testing...', '测试中...');
+  String get connectionSuccess => _t('Cloud AI connected!', '云端 AI 连接成功！');
+  String get connectionFailed => _t('Connection failed', '连接失败');
+  String get enterUrlFirst => _t(
+        'Please enter your Supabase Project URL first.',
+        '请先填写 Supabase 项目地址。',
+      );
   String get sectionSubscription => _t('SUBSCRIPTION', '订阅状态');
   String get managePro => _t('ArcForm Pro Plan', 'ArcForm Pro 方案');
   String get resetDemoPro => _t('Reset Quota (Dev)', '重置额度（调试）');

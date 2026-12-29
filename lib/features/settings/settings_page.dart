@@ -6,6 +6,7 @@ import '../../app/app_state.dart';
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
 import '../../core/models/shooting_hand.dart';
+import '../../core/services/ai_coach_service.dart';
 import '../../core/services/monetization_service.dart';
 import '../home/home_viewmodel.dart';
 
@@ -18,6 +19,8 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _urlController;
+  bool _testingConnection = false;
+  ConnectionTestResult? _testResult;
 
   @override
   void initState() {
@@ -35,13 +38,47 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _saveSupabaseUrl() async {
     final l10n = AppLocalizations.of(context);
-    await context
-        .read<AppSettingsViewModel>()
-        .setSupabaseUrl(_urlController.text);
+    final normalized = normalizeSupabaseBaseUrl(_urlController.text);
+    _urlController.text = normalized;
+    await context.read<AppSettingsViewModel>().setSupabaseUrl(normalized);
     if (!mounted) return;
+    setState(() => _testResult = null);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.saved)),
     );
+  }
+
+  Future<void> _testConnection() async {
+    if (_testingConnection) return;
+    final l10n = AppLocalizations.of(context);
+    final normalized = normalizeSupabaseBaseUrl(_urlController.text);
+    if (normalized.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.enterUrlFirst)),
+      );
+      return;
+    }
+
+    _urlController.text = normalized;
+    await context.read<AppSettingsViewModel>().setSupabaseUrl(normalized);
+    if (!mounted) return;
+
+    setState(() {
+      _testingConnection = true;
+      _testResult = null;
+    });
+
+    final lang = Localizations.localeOf(context).languageCode;
+    final service = CloudGeminiCoachService(
+      supabaseUrl: normalized,
+      anonKey: const String.fromEnvironment('SUPABASE_ANON_KEY'),
+    );
+    final result = await service.testConnection(languageCode: lang);
+    if (!mounted) return;
+    setState(() {
+      _testingConnection = false;
+      _testResult = result;
+    });
   }
 
   Future<void> _confirmClearAll() async {
@@ -221,16 +258,89 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: ElevatedButton(
-                        onPressed: _saveSupabaseUrl,
-                        style: ElevatedButton.styleFrom(
-                          minimumSize: const Size(96, 40),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _testingConnection ? null : _testConnection,
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                          ),
+                          icon: _testingConnection
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.bolt_rounded, size: 18),
+                          label: Text(
+                            _testingConnection
+                                ? l10n.testingConnection
+                                : l10n.testConnection,
+                          ),
                         ),
-                        child: Text(l10n.save),
-                      ),
+                        const SizedBox(width: 10),
+                        ElevatedButton(
+                          onPressed: _saveSupabaseUrl,
+                          style: ElevatedButton.styleFrom(
+                            minimumSize: const Size(88, 40),
+                          ),
+                          child: Text(l10n.save),
+                        ),
+                      ],
                     ),
+                    if (_testResult != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: (_testResult!.ok
+                                  ? AppColors.accent
+                                  : AppColors.danger)
+                              .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: (_testResult!.ok
+                                    ? AppColors.accent
+                                    : AppColors.danger)
+                                .withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _testResult!.ok
+                                  ? '${l10n.connectionSuccess} (${_testResult!.message})'
+                                  : '${l10n.connectionFailed}: ${_testResult!.message}',
+                              style: TextStyle(
+                                color: _testResult!.ok
+                                    ? AppColors.accent
+                                    : AppColors.danger,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (_testResult!.ok &&
+                                (_testResult!.sampleHeadline?.isNotEmpty ??
+                                    false)) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                _testResult!.sampleHeadline!,
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

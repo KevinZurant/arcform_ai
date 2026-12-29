@@ -76,7 +76,7 @@ class AppSettingsViewModel extends ChangeNotifier {
   }
 
   Future<void> setSupabaseUrl(String url) async {
-    _supabaseUrl = url.trim();
+    _supabaseUrl = normalizeSupabaseBaseUrl(url);
     final prefs = await SharedPreferences.getInstance();
     if (_supabaseUrl.isEmpty) {
       await prefs.remove(_keySupabaseUrl);

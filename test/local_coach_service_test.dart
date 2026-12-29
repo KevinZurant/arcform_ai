@@ -75,5 +75,24 @@ void main() {
       expect(cloud.isCloudAi, isTrue);
       expect(gemini.isCloudAi, isTrue);
     });
+
+    test('normalizeSupabaseBaseUrl strips accidental API path suffixes', () {
+      expect(
+        normalizeSupabaseBaseUrl(
+          'https://kykiuyhfmcdhfuxeaasx.supabase.co/rest/v1/',
+        ),
+        'https://kykiuyhfmcdhfuxeaasx.supabase.co',
+      );
+      expect(
+        normalizeSupabaseBaseUrl(
+          ' https://example.supabase.co/functions/v1/analyze-shot/ ',
+        ),
+        'https://example.supabase.co',
+      );
+      expect(
+        normalizeSupabaseBaseUrl('https://example.supabase.co/'),
+        'https://example.supabase.co',
+      );
+    });
   });
 }
