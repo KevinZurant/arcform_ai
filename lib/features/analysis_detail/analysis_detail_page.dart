@@ -9,11 +9,14 @@ import 'package:video_player/video_player.dart';
 
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
+import '../../core/geometry/ball_trajectory_fitter.dart';
+import '../../core/geometry/geometry_math.dart';
 import '../../core/geometry/pose_point.dart';
 import '../../core/geometry/pose_sequence_smoother.dart';
 import '../../core/geometry/pro_archetype_matcher.dart';
 import '../../core/geometry/pro_ghost_generator.dart';
 import '../../core/geometry/shot_phase_detector.dart';
+import '../../core/models/shooting_hand.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/analysis_repository.dart';
 import '../../core/services/monetization_service.dart';
@@ -41,6 +44,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
   ShooterProportions? _proportions;
   ArchetypeMatchReport? _matchReport;
   ProShootingArchetype? _selectedArchetype;
+  BallArcTrajectory? _activeBallArc;
   ShotWindow _shotWindow = const ShotWindow(startIndex: 0, endIndex: 0);
   bool _loopShotOnly = false;
   bool _loading = true;
@@ -48,6 +52,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
   double _speed = 0.5;
   bool _showHud = true;
   bool _showGhost = false;
+  bool _showArc = true;
   int _facingSign = 1;
   bool _isPlaying = false;
 
@@ -106,6 +111,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       shot.metrics.releaseIndex,
       shot.shootingHand,
     );
+    _activeBallArc = shot.ballArc ?? _buildFallbackArc(shot);
 
     final videoPath = shot.videoPath;
     if (!kIsWeb && !shot.isDemo && videoPath != null && File(videoPath).existsSync()) {
@@ -342,6 +348,28 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     });
   }
 
+  BallArcTrajectory? _buildFallbackArc(ShotAnalysis shot) {
+    if (_smoothedFrames.isEmpty) return null;
+    final relIdx = shot.metrics.releaseIndex.clamp(0, _smoothedFrames.length - 1);
+    final relFrame = _smoothedFrames[relIdx];
+    final isRight = shot.shootingHand == ShootingHand.right;
+    final wrist = relFrame[
+        isRight ? PoseLandmarkId.rightWrist : PoseLandmarkId.leftWrist];
+    if (!GeometryMath.isVisible(wrist)) return null;
+    final sign = _facingSign >= 0 ? 1.0 : -1.0;
+    final torsoLen = _proportions?.torsoLen ?? 180.0;
+    return BallTrajectoryFitter.buildEstimatedFallback(
+      metrics: shot.metrics,
+      releaseTimestampMs: relFrame.timestampMs,
+      releaseX: wrist!.x + sign * torsoLen * 0.08,
+      releaseY: wrist.y - torsoLen * 0.14,
+      imageWidth: relFrame.imageWidth <= 0 ? 720.0 : relFrame.imageWidth,
+      imageHeight: relFrame.imageHeight <= 0 ? 1280.0 : relFrame.imageHeight,
+      facingSign: _facingSign,
+      torsoLen: torsoLen,
+    );
+  }
+
   void _openShareSheet(ShotAnalysis shot) {
     final selectedMatch = _selectedMatchResult();
     showModalBottomSheet<void>(
@@ -354,6 +382,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       builder: (_) => ShareCardSheet(
         analysis: shot,
         archetypeMatch: selectedMatch,
+        ballArc: _activeBallArc,
       ),
     );
   }
@@ -370,8 +399,10 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       builder: (_) => VideoExportSheet(
         analysis: shot,
         initialIncludeGhost: _showGhost,
+        initialIncludeArc: _showArc,
         archetype: selectedMatch?.archetype,
         matchPercent: selectedMatch?.similarityPercent,
+        ballArc: _activeBallArc,
       ),
     );
   }
@@ -655,6 +686,8 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                     phaseColor: _phaseColor(shot),
                     proGhost: ghost,
                     showGhost: _showGhost && inShotWindow && ghost != null,
+                    ballArc: _activeBallArc,
+                    showArc: _showArc && inShotWindow,
                     isActiveShotWindow: inShotWindow,
                   ),
                 ),
@@ -664,6 +697,36 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    GestureDetector(
+                      onTap: () => setState(() => _showArc = !_showArc),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: _showArc
+                                ? const Color(0xFFFBBF24)
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          _showArc ? l10n.arcOn : l10n.arcOff,
+                          style: TextStyle(
+                            color: _showArc
+                                ? const Color(0xFFFBBF24)
+                                : AppColors.textSecondary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     GestureDetector(
                       onTap: () => setState(() => _showGhost = !_showGhost),
                       child: Container(
@@ -1020,7 +1083,55 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          if (_activeBallArc != null || shot.metrics.releaseTempoMs > 0) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (_activeBallArc != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFBBF24).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: const Color(0xFFFBBF24).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      '${_activeBallArc!.isEstimated ? '${l10n.estArcTag} ' : ''}${l10n.launchArcLabel} ${_activeBallArc!.launchAngleDeg.round()}°',
+                      style: const TextStyle(
+                        color: Color(0xFFFBBF24),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                if (shot.metrics.releaseTempoMs > 0)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      '${l10n.axisTempo} ${shot.metrics.releaseTempoMs}${l10n.tempoFastUnit}',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

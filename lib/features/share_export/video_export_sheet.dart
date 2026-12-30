@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
+import '../../core/geometry/ball_trajectory_fitter.dart';
 import '../../core/geometry/pro_archetype_matcher.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/highlight_video_exporter.dart';
@@ -18,15 +19,19 @@ import 'share_card_sheet.dart';
 class VideoExportSheet extends StatefulWidget {
   final ShotAnalysis analysis;
   final bool initialIncludeGhost;
+  final bool initialIncludeArc;
   final ProShootingArchetype? archetype;
   final int? matchPercent;
+  final BallArcTrajectory? ballArc;
 
   const VideoExportSheet({
     super.key,
     required this.analysis,
     this.initialIncludeGhost = true,
+    this.initialIncludeArc = true,
     this.archetype,
     this.matchPercent,
+    this.ballArc,
   });
 
   @override
@@ -36,6 +41,7 @@ class VideoExportSheet extends StatefulWidget {
 class _VideoExportSheetState extends State<VideoExportSheet> {
   final HighlightVideoExporter _exporter = HighlightVideoExporter();
   late bool _includeGhost;
+  late bool _includeArc;
   bool _isExporting = false;
   bool _isSaving = false;
   double _progress = 0.0;
@@ -47,6 +53,7 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
   void initState() {
     super.initState();
     _includeGhost = widget.initialIncludeGhost;
+    _includeArc = widget.initialIncludeArc;
   }
 
   Future<void> _generateVideo() async {
@@ -71,6 +78,8 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
         releaseLabel: l10n.phaseRelease,
         followThroughLabel: l10n.phaseFollowThrough,
         liveLabel: l10n.phaseLive,
+        includeArc: _includeArc,
+        ballArc: widget.ballArc,
         archetype: widget.archetype,
         matchPercent: widget.matchPercent,
         onProgress: (value, stage) {
@@ -279,6 +288,35 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
                   onChanged: _isExporting
                       ? null
                       : (v) => setState(() => _includeGhost = v),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: SwitchListTile(
+                  value: _includeArc,
+                  activeThumbColor: const Color(0xFFFBBF24),
+                  title: Text(
+                    l10n.includeArcLabel,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    l10n.includeArcSub,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onChanged: _isExporting
+                      ? null
+                      : (v) => setState(() => _includeArc = v),
                 ),
               ),
               const SizedBox(height: 12),

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/geometry/ball_trajectory_fitter.dart';
 import '../../core/geometry/geometry_math.dart';
 import '../../core/geometry/pose_point.dart';
 import '../../core/geometry/pro_ghost_generator.dart';
@@ -22,6 +23,9 @@ class PoseHudPainter extends CustomPainter {
   final Color phaseColor;
   final ProGhostOverlayData? proGhost;
   final bool showGhost;
+  final BallArcTrajectory? ballArc;
+  final bool showArc;
+  final int? arcDisplayTimestampMs;
   final bool isActiveShotWindow;
 
   const PoseHudPainter({
@@ -33,6 +37,9 @@ class PoseHudPainter extends CustomPainter {
     this.phaseColor = AppColors.accent,
     this.proGhost,
     this.showGhost = false,
+    this.ballArc,
+    this.showArc = true,
+    this.arcDisplayTimestampMs,
     this.isActiveShotWindow = true,
   });
 
@@ -286,6 +293,13 @@ class PoseHudPainter extends CustomPainter {
       );
     }
 
+    // 8.5 Glowing broadcast shot arc after Release
+    final arc = ballArc;
+    final arcTs = arcDisplayTimestampMs ?? frame.timestampMs;
+    if (showArc && arc != null && arcTs >= arc.releaseTimestampMs) {
+      _drawBallArc(canvas, size, transform, arc, arcTs, bodyScale);
+    }
+
     // 9. Optional phase pill
     if (phaseLabel != null && phaseLabel!.isNotEmpty) {
       _drawPhaseBadge(canvas, phaseLabel!, phaseColor);
@@ -485,6 +499,132 @@ class PoseHudPainter extends CustomPainter {
     tp.paint(canvas, Offset(21, size.height - tp.height - 17));
   }
 
+  void _drawBallArc(
+    Canvas canvas,
+    Size size,
+    _FitTransform transform,
+    BallArcTrajectory arc,
+    int upToTimestampMs,
+    double bodyScale,
+  ) {
+    final rawPts = arc.pointsUpTo(upToTimestampMs);
+    if (rawPts.length < 2) return;
+
+    final offsets = rawPts
+        .map((p) => transform.map(PosePoint(x: p.x, y: p.y)))
+        .toList();
+
+    final bounds = Rect.fromPoints(offsets.first, offsets.last).inflate(24);
+    final midShader = const LinearGradient(
+      colors: [
+        Color(0xFFFF5C1A),
+        Color(0xFFFBBF24),
+        Color(0xFF00E5A0),
+      ],
+    ).createShader(bounds);
+
+    final bloomPaint = Paint()
+      ..color = const Color(0xFFFF6B1A).withValues(alpha: 0.34)
+      ..strokeWidth = 11.5 * bodyScale.clamp(0.7, 1.15)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 7.0 * bodyScale.clamp(0.7, 1.15));
+
+    final midPaint = Paint()
+      ..shader = midShader
+      ..strokeWidth = 4.2 * bodyScale.clamp(0.7, 1.15)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final corePaint = Paint()
+      ..color = const Color(0xFFFFF7ED).withValues(alpha: arc.isEstimated ? 0.80 : 0.96)
+      ..strokeWidth = 1.8 * bodyScale.clamp(0.7, 1.15)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (arc.isEstimated) {
+      // Visually honest dashed trajectory for estimated launch vectors.
+      for (var i = 0; i < offsets.length - 1; i++) {
+        if (i % 3 == 2) continue;
+        canvas.drawLine(offsets[i], offsets[i + 1], bloomPaint);
+        canvas.drawLine(offsets[i], offsets[i + 1], midPaint);
+        canvas.drawLine(offsets[i], offsets[i + 1], corePaint);
+      }
+    } else {
+      final path = Path()..moveTo(offsets.first.dx, offsets.first.dy);
+      for (var i = 1; i < offsets.length; i++) {
+        path.lineTo(offsets[i].dx, offsets[i].dy);
+      }
+      canvas.drawPath(path, bloomPaint);
+      canvas.drawPath(path, midPaint);
+      canvas.drawPath(path, corePaint);
+    }
+
+    // Glowing comet head at leading ball position
+    final head = offsets.last;
+    final headRadius = 6.2 * bodyScale.clamp(0.7, 1.15);
+    canvas.drawCircle(
+      head,
+      headRadius * 2.2,
+      Paint()
+        ..color = const Color(0xFFFF7A1A).withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    canvas.drawCircle(
+      head,
+      headRadius,
+      Paint()..color = const Color(0xFFFF6B1A),
+    );
+    canvas.drawCircle(
+      head,
+      headRadius * 0.48,
+      Paint()..color = const Color(0xFFFFF7ED),
+    );
+
+    // Floating broadcast launch-arc pill near the visible apex/highest point
+    final apexOffset = offsets.reduce((a, b) => a.dy <= b.dy ? a : b);
+    final labelPrefix = arc.isEstimated ? 'EST. ARC' : 'ARC';
+    final labelText = '$labelPrefix ${arc.launchAngleDeg.round()}°';
+    final tp = TextPainter(
+      text: TextSpan(
+        text: labelText,
+        style: TextStyle(
+          color: arc.isEstimated ? AppColors.amber : const Color(0xFFFBBF24),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.7,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final pillW = tp.width + 16;
+    final pillH = tp.height + 8;
+    final pillLeft = (apexOffset.dx - pillW / 2)
+        .clamp(8.0, max(8.0, size.width - pillW - 8.0))
+        .toDouble();
+    final pillTop = (apexOffset.dy - pillH - 12)
+        .clamp(42.0, max(42.0, size.height - pillH - 12.0))
+        .toDouble();
+    final pillRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(pillLeft, pillTop, pillW, pillH),
+      const Radius.circular(99),
+    );
+    canvas.drawRRect(pillRect, Paint()..color = const Color(0xD90B0D10));
+    canvas.drawRRect(
+      pillRect,
+      Paint()
+        ..color = (arc.isEstimated ? AppColors.amber : const Color(0xFFFBBF24))
+            .withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+    tp.paint(canvas, Offset(pillLeft + 8, pillTop + 4));
+  }
+
   void _drawDashedLine(
     Canvas canvas,
     Offset start,
@@ -588,6 +728,9 @@ class PoseHudPainter extends CustomPainter {
         oldDelegate.shootingHand != shootingHand ||
         oldDelegate.showGhost != showGhost ||
         oldDelegate.proGhost != proGhost ||
+        oldDelegate.showArc != showArc ||
+        oldDelegate.ballArc != ballArc ||
+        oldDelegate.arcDisplayTimestampMs != arcDisplayTimestampMs ||
         oldDelegate.isActiveShotWindow != isActiveShotWindow;
   }
 }

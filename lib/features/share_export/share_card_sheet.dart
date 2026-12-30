@@ -10,7 +10,12 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
+import '../../core/geometry/ball_trajectory_fitter.dart';
+import '../../core/geometry/geometry_math.dart';
+import '../../core/geometry/pose_point.dart';
 import '../../core/geometry/pro_archetype_matcher.dart';
+import '../../core/geometry/pro_ghost_generator.dart';
+import '../../core/models/shooting_hand.dart';
 import '../../core/models/shot_analysis.dart';
 import '../playback_hud/pose_hud_painter.dart';
 
@@ -19,11 +24,13 @@ import '../playback_hud/pose_hud_painter.dart';
 class ShareCardSheet extends StatefulWidget {
   final ShotAnalysis analysis;
   final ArchetypeMatchResult? archetypeMatch;
+  final BallArcTrajectory? ballArc;
 
   const ShareCardSheet({
     super.key,
     required this.analysis,
     this.archetypeMatch,
+    this.ballArc,
   });
 
   @override
@@ -154,6 +161,34 @@ class _ShareCardSheetState extends State<ShareCardSheet> {
           hand: shot.shootingHand,
         ).topMatch;
     final matchColor = Color(match.archetype.accentColorHex);
+    BallArcTrajectory? arc = widget.ballArc ?? shot.ballArc;
+    if (arc == null && releaseFrame != null) {
+      final wrist = releaseFrame[shot.shootingHand == ShootingHand.right
+          ? PoseLandmarkId.rightWrist
+          : PoseLandmarkId.leftWrist];
+      if (GeometryMath.isVisible(wrist)) {
+        final facingSign = ProGhostGenerator.detectFacingSign(
+          shot.frames,
+          shot.metrics.releaseIndex,
+          shot.shootingHand,
+        );
+        final props = ProGhostGenerator.measureSequence(
+          shot.frames,
+          shot.shootingHand,
+        );
+        final sign = facingSign >= 0 ? 1.0 : -1.0;
+        arc = BallTrajectoryFitter.buildEstimatedFallback(
+          metrics: shot.metrics,
+          releaseTimestampMs: releaseFrame.timestampMs,
+          releaseX: wrist!.x + sign * props.torsoLen * 0.08,
+          releaseY: wrist.y - props.torsoLen * 0.14,
+          imageWidth: releaseFrame.imageWidth <= 0 ? 720.0 : releaseFrame.imageWidth,
+          imageHeight: releaseFrame.imageHeight <= 0 ? 1280.0 : releaseFrame.imageHeight,
+          facingSign: facingSign,
+          torsoLen: props.torsoLen,
+        );
+      }
+    }
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -255,6 +290,9 @@ class _ShareCardSheetState extends State<ShareCardSheet> {
                               showGrid: true,
                               phaseLabel: l10n.phaseRelease,
                               phaseColor: AppColors.accent,
+                              ballArc: arc,
+                              showArc: arc != null,
+                              arcDisplayTimestampMs: arc?.endTimestampMs,
                             ),
                           ),
                         ),

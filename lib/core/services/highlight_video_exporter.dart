@@ -10,11 +10,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../app/theme.dart';
 import '../../features/playback_hud/pose_hud_painter.dart';
+import '../geometry/ball_trajectory_fitter.dart';
+import '../geometry/geometry_math.dart';
 import '../geometry/pose_point.dart';
 import '../geometry/pose_sequence_smoother.dart';
 import '../geometry/pro_archetype_matcher.dart';
 import '../geometry/pro_ghost_generator.dart';
 import '../geometry/shot_phase_detector.dart';
+import '../models/shooting_hand.dart';
 import '../models/shot_analysis.dart';
 import 'video_frame_extractor.dart';
 
@@ -42,6 +45,8 @@ class HighlightVideoExporter {
     required String releaseLabel,
     required String followThroughLabel,
     required String liveLabel,
+    bool includeArc = true,
+    BallArcTrajectory? ballArc,
     ProShootingArchetype? archetype,
     int? matchPercent,
     void Function(double progress, String stage)? onProgress,
@@ -106,6 +111,27 @@ class HighlightVideoExporter {
         frames,
         analysis.shootingHand,
       );
+      BallArcTrajectory? resolvedArc = ballArc ?? analysis.ballArc;
+      if (resolvedArc == null && frames.isNotEmpty) {
+        final relIdx = metrics.releaseIndex.clamp(0, frames.length - 1);
+        final relFrame = frames[relIdx];
+        final isRight = analysis.shootingHand == ShootingHand.right;
+        final wrist = relFrame[
+            isRight ? PoseLandmarkId.rightWrist : PoseLandmarkId.leftWrist];
+        if (GeometryMath.isVisible(wrist)) {
+          final sign = facingSign >= 0 ? 1.0 : -1.0;
+          resolvedArc = BallTrajectoryFitter.buildEstimatedFallback(
+            metrics: metrics,
+            releaseTimestampMs: relFrame.timestampMs,
+            releaseX: wrist!.x + sign * proportions.torsoLen * 0.08,
+            releaseY: wrist.y - proportions.torsoLen * 0.14,
+            imageWidth: relFrame.imageWidth <= 0 ? 720.0 : relFrame.imageWidth,
+            imageHeight: relFrame.imageHeight <= 0 ? 1280.0 : relFrame.imageHeight,
+            facingSign: facingSign,
+            torsoLen: proportions.torsoLen,
+          );
+        }
+      }
 
       final compositedPaths = <String>[];
       final repeatCounts = <int>[];
@@ -160,6 +186,10 @@ class HighlightVideoExporter {
             proGhost: ghost,
             includeGhost: includeGhost,
             includeWatermark: includeWatermark,
+            ballArc: resolvedArc,
+            includeArc: includeArc,
+            arcDisplayTimestampMs:
+                isRelease ? resolvedArc?.endTimestampMs : poseFrame.timestampMs,
             archetype: archetype,
             matchPercent: matchPercent,
           );
@@ -248,6 +278,9 @@ class HighlightVideoExporter {
     required ProGhostOverlayData? proGhost,
     required bool includeGhost,
     required bool includeWatermark,
+    BallArcTrajectory? ballArc,
+    bool includeArc = true,
+    int? arcDisplayTimestampMs,
     ProShootingArchetype? archetype,
     int? matchPercent,
   }) async {
@@ -293,6 +326,9 @@ class HighlightVideoExporter {
       phaseColor: phaseColor,
       proGhost: proGhost,
       showGhost: includeGhost && proGhost != null,
+      ballArc: ballArc,
+      showArc: includeArc && ballArc != null,
+      arcDisplayTimestampMs: arcDisplayTimestampMs,
     );
     painter.paint(canvas, stageRect.size);
     canvas.restore();
@@ -354,27 +390,35 @@ class HighlightVideoExporter {
 
     _drawMetricColumn(
       canvas,
-      centerX: 101,
-      topY: 832,
-      label: 'SET ELBOW',
+      centerX: 82,
+      topY: 834,
+      label: 'SET',
       value: '${m.setElbowAngle.toStringAsFixed(0)}°',
       color: AppColors.primary,
     );
     _drawMetricColumn(
       canvas,
-      centerX: 272,
-      topY: 832,
-      label: 'RELEASE EXT',
+      centerX: 208,
+      topY: 834,
+      label: 'RELEASE',
       value: '${m.releaseExtensionAngle.toStringAsFixed(0)}°',
       color: AppColors.accent,
     );
     _drawMetricColumn(
       canvas,
-      centerX: 443,
-      topY: 832,
-      label: 'KNEE LOAD',
+      centerX: 334,
+      topY: 834,
+      label: 'KNEE',
       value: kneeStr,
       color: AppColors.amber,
+    );
+    _drawMetricColumn(
+      canvas,
+      centerX: 460,
+      topY: 834,
+      label: ballArc != null && ballArc.isEstimated ? 'EST. ARC' : 'ARC',
+      value: ballArc != null ? '${ballArc.launchAngleDeg.round()}°' : '--',
+      color: const Color(0xFFFBBF24),
     );
 
     // 5. Optional subtle watermark for free exports

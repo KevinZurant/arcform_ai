@@ -124,6 +124,7 @@ class HomeViewModel extends ChangeNotifier {
       report: report,
       frames: result.frames,
       consistencyScore: consistency,
+      ballArc: result.ballArc,
     );
 
     await _repository.save(analysis);

@@ -54,10 +54,10 @@ Turn abstract joint angles into an immediately shareable identity hook (e.g., *"
 ### M2 — Ball Release Tracking & Glowing Broadcast Arc
 Add the visual "wow" moment missing from skeleton-only analysis: an ESPN-style glowing parabola leaving the fingertips with launch telemetry.
 
-- [ ] Track the basketball in a bounded post-release ROI window (0.8–1.5s after `Release` frame) using frame-differencing motion detection + orange/high-contrast circularity scoring (lightweight on-device, no heavy YOLO model required for v1).
-- [ ] Apply **RANSAC parabolic curve fitting** ($y = a t^2 + b t + c$): 4–6 clean detections produce a smooth, jitter-free flight curve plus **Launch Angle (°)** and **Release Tempo (s)**.
-- [ ] Graceful fallback when backlit or clipped out-of-frame: draw a subtle dashed vector from final wrist velocity labeled `EST. ARC` (never render erratic false tracks).
-- [ ] Render multi-layer glowing neon arc inside `PoseHudPainter` synced to playback progress, and reuse the same renderer inside highlight export.
+- [x] Track the basketball in a bounded post-release ROI window (0.8–1.5s after `Release` frame) using frame-differencing motion detection + orange/high-contrast circularity scoring (lightweight on-device, no heavy YOLO model required for v1).
+- [x] Apply **RANSAC parabolic curve fitting** ($y = a t^2 + b t + c$): 4–6 clean detections produce a smooth, jitter-free flight curve plus **Launch Angle (°)** and **Release Tempo (s)**.
+- [x] Graceful fallback when backlit or clipped out-of-frame: draw a subtle dashed vector from final wrist velocity labeled `EST. ARC` (never render erratic false tracks).
+- [x] Render multi-layer glowing neon arc inside `PoseHudPainter` synced to playback progress, and reuse the same renderer inside highlight export.
 
 ### M3 — Viral 9:16 Broadcast Reel, Before/After Split-Screen & Visual Paywall
 Create genuine social currency and shift monetization from commoditized text tips to high-perceived-value visual features.

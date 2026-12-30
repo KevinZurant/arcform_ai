@@ -133,6 +133,10 @@ class AppLocalizations {
   String get hudOff => _t('HUD OFF', '骨骼关');
   String get ghostOn => _t('GHOST ON', '虚影开');
   String get ghostOff => _t('GHOST OFF', '虚影关');
+  String get arcOn => _t('ARC ON', '弧线开');
+  String get arcOff => _t('ARC OFF', '弧线关');
+  String get launchArcLabel => _t('ARC', '弧度');
+  String get estArcTag => _t('EST.', '估算');
   String get shareCard => _t('Share Card', '分享海报');
   String get exportSlowMoVideo => _t('Export Slow-Mo Video', '导出慢放短视频');
   String get posterCardButton => _t('Poster Card', '诊断海报');
@@ -221,6 +225,11 @@ class AppLocalizations {
   String get includeGhostSub => _t(
         'Cyan reference skeleton with live elbow delta',
         '叠加青色标准出手骨骼并实时显示角度差值',
+      );
+  String get includeArcLabel => _t('Include Glowing Shot Arc', '叠加发光投篮弧线');
+  String get includeArcSub => _t(
+        'Broadcast parabolic ball trail with launch angle callout',
+        '转播级发光抛物线轨迹与出手仰角标注',
       );
   String get watermarkIncludedNote => _t(
         'Free export includes a subtle ArcForm watermark.',
