@@ -1023,7 +1023,9 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                       ),
                     ),
                     child: Text(
-                      '${_activeBallArc!.isEstimated ? '${l10n.estArcTag} ' : ''}${l10n.launchArcLabel} ${_activeBallArc!.launchAngleDeg.round()}°',
+                      _activeBallArc!.isHighPerspectiveAngle
+                          ? l10n.highArcLabel
+                          : '${_activeBallArc!.isEstimated ? '${l10n.estArcTag} ' : ''}${l10n.launchArcLabel} ${_activeBallArc!.launchAngleDeg.round()}°',
                       style: const TextStyle(
                         color: Color(0xFFFBBF24),
                         fontSize: 10.5,

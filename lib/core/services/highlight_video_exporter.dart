@@ -53,6 +53,7 @@ class HighlightVideoExporter {
     required String followThroughLabel,
     required String liveLabel,
     bool includeArc = true,
+    bool includeSwishBadge = false,
     bool highDefinition = false,
     ReelVisualTheme theme = ReelVisualTheme.broadcastOrange,
     BallArcTrajectory? ballArc,
@@ -220,6 +221,10 @@ class HighlightVideoExporter {
             includeWatermark: includeWatermark,
             ballArc: resolvedArc,
             includeArc: includeArc,
+            includeSwishBadge: includeSwishBadge,
+            showSwishStamp:
+                includeSwishBadge && frameIdx >= metrics.followThroughIndex,
+            showGhostPill: isSet || isReleaseBand || isFt,
             isReleaseSpotlight: isRelease,
             arcDisplayTimestampMs: resolvedArc == null
                 ? poseFrame.timestampMs
@@ -263,6 +268,7 @@ class HighlightVideoExporter {
         archetypeName: archetypeName ?? archetype?.name(isZh),
         styleTag: styleTag ?? archetype?.styleTag(isZh),
         unlockTipText: unlockTipText,
+        includeSwishBadge: includeSwishBadge,
         includeWatermark: includeWatermark,
         isZh: isZh,
       );
@@ -346,6 +352,9 @@ class HighlightVideoExporter {
     required bool includeWatermark,
     BallArcTrajectory? ballArc,
     bool includeArc = true,
+    bool includeSwishBadge = false,
+    bool showSwishStamp = false,
+    bool showGhostPill = true,
     bool isReleaseSpotlight = false,
     int? arcDisplayTimestampMs,
     ProShootingArchetype? archetype,
@@ -353,7 +362,6 @@ class HighlightVideoExporter {
     bool isZh = false,
   }) async {
     final bgColor = Color(theme.backgroundHex);
-    final surfaceColor = Color(theme.surfaceHex);
     final borderColor = Color(theme.borderHex);
     final primaryColor = Color(theme.primaryHex);
     final secondaryColor = Color(theme.secondaryHex);
@@ -372,45 +380,51 @@ class HighlightVideoExporter {
       Paint()..color = bgColor,
     );
 
-    // 2. Video + HUD stage
-    const stageRect = Rect.fromLTWH(0, 72, 544, 725);
+    // 2. Full-bleed edge-to-edge video stage (portrait/near-square clips use cover fit)
+    final fullRect = Offset.zero & logicalSize;
+    var useCover = false;
     if (bgImage != null) {
       final srcW = bgImage.width.toDouble();
       final srcH = bgImage.height.toDouble();
-      final scale = min(stageRect.width / srcW, stageRect.height / srcH);
+      useCover = srcH >= srcW * 0.85;
+      final scale = useCover
+          ? max(logicalSize.width / srcW, logicalSize.height / srcH)
+          : min(logicalSize.width / srcW, logicalSize.height / srcH);
       final drawW = srcW * scale;
       final drawH = srcH * scale;
       final dst = Rect.fromLTWH(
-        stageRect.left + (stageRect.width - drawW) / 2,
-        stageRect.top + (stageRect.height - drawH) / 2,
+        (logicalSize.width - drawW) / 2,
+        (logicalSize.height - drawH) / 2,
         drawW,
         drawH,
       );
+      canvas.save();
+      canvas.clipRect(fullRect);
       canvas.drawImageRect(
         bgImage,
         Rect.fromLTWH(0, 0, srcW, srcH),
         dst,
         Paint()..filterQuality = FilterQuality.medium,
       );
+      canvas.restore();
     }
 
     // Beat 2 vignette spotlight at exact Release freeze-frame
     if (isReleaseSpotlight) {
       canvas.drawRect(
-        stageRect,
+        fullRect,
         Paint()
           ..shader = RadialGradient(
             radius: 0.72,
             colors: [
               Colors.transparent,
-              Colors.black.withValues(alpha: 0.56),
+              Colors.black.withValues(alpha: 0.54),
             ],
-          ).createShader(stageRect),
+          ).createShader(fullRect),
       );
     }
 
-    canvas.save();
-    canvas.translate(stageRect.left, stageRect.top);
+    // Draw skeleton, ghost & glowing shot arc pixel-aligned with the full-bleed stage
     final painter = PoseHudPainter(
       frame: poseFrame,
       shootingHand: analysis.shootingHand,
@@ -426,18 +440,52 @@ class HighlightVideoExporter {
       showArc: includeArc && ballArc != null,
       arcDisplayTimestampMs: arcDisplayTimestampMs,
       arcColors: arcPalette,
+      coverFit: useCover,
+      topBadgeOffsetY: 74.0,
+      ghostPillTopRight: true,
+      showGhostPill: showGhostPill,
     );
-    painter.paint(canvas, stageRect.size);
-    canvas.restore();
+    painter.paint(canvas, logicalSize);
 
-    // 3. Broadcast top bar: brand mark + archetype match pill + score pill
+    // Subtle top & bottom gradient scrims so floating broadcast chrome pops cleanly
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, 544, 130),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withValues(alpha: 0.62),
+            Colors.transparent,
+          ],
+        ).createShader(const Rect.fromLTWH(0, 0, 544, 130)),
+    );
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 760, 544, 200),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            Colors.black.withValues(alpha: 0.72),
+          ],
+        ).createShader(const Rect.fromLTWH(0, 760, 544, 200)),
+    );
+
+    // Optional SWISH ✓ celebration stamp after Follow-Through
+    if (includeSwishBadge && showSwishStamp) {
+      _drawSwishStamp(canvas, centerX: logicalSize.width / 2, topY: 118);
+    }
+
+    // 3. Floating broadcast top bar: brand mark + larger match pill + score pill
     _drawText(
       canvas,
       'ARCFORM AI',
       const Offset(20, 26),
       TextStyle(
         color: primaryColor,
-        fontSize: 16,
+        fontSize: 17.5,
         fontWeight: FontWeight.w900,
         letterSpacing: 1.4,
       ),
@@ -446,11 +494,11 @@ class HighlightVideoExporter {
     if (archetype != null && matchPercent != null) {
       _drawBadgeLeft(
         canvas,
-        leftEdge: 146,
-        top: 22,
+        leftEdge: 152,
+        top: 20,
         text: '$matchPercent% · ${archetype.shortLabel(isZh)}',
         accent: secondaryColor,
-        fontSize: 11.5,
+        fontSize: 13.0,
       );
     }
 
@@ -461,25 +509,25 @@ class HighlightVideoExporter {
     _drawBadgeRight(
       canvas,
       rightEdge: logicalSize.width - 20,
-      top: 20,
+      top: 19,
       text: '$score / 100',
       accent: scoreColor,
-      fontSize: 16,
+      fontSize: 16.5,
     );
 
-    // 4. Bottom broadcast metrics bar
+    // 4. Frosted translucent floating metrics pill bar
     final m = analysis.metrics;
     final kneeStr =
         m.kneeBendAngle != null ? '${m.kneeBendAngle!.toStringAsFixed(0)}°' : '--';
     final barRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(16, 816, 512, 86),
-      const Radius.circular(18),
+      const Rect.fromLTWH(16, 814, 512, 88),
+      const Radius.circular(22),
     );
-    canvas.drawRRect(barRect, Paint()..color = surfaceColor);
+    canvas.drawRRect(barRect, Paint()..color = const Color(0xBF0B0D10));
     canvas.drawRRect(
       barRect,
       Paint()
-        ..color = borderColor
+        ..color = borderColor.withValues(alpha: 0.9)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.4,
     );
@@ -513,7 +561,7 @@ class HighlightVideoExporter {
       centerX: 460,
       topY: 834,
       label: ballArc != null && ballArc.isEstimated ? 'EST. ARC' : 'ARC',
-      value: ballArc != null ? '${ballArc.launchAngleDeg.round()}°' : '--',
+      value: ballArc != null ? ballArc.arcMetricValue(isZh: isZh) : '--',
       color: arcPalette.length >= 2 ? arcPalette[1] : primaryColor,
     );
 
@@ -546,6 +594,7 @@ class HighlightVideoExporter {
     required String? archetypeName,
     required String? styleTag,
     required String? unlockTipText,
+    required bool includeSwishBadge,
     required bool includeWatermark,
     required bool isZh,
   }) async {
@@ -701,6 +750,10 @@ class HighlightVideoExporter {
       ),
     );
 
+    if (includeSwishBadge) {
+      _drawSwishStamp(canvas, centerX: logicalSize.width / 2, topY: 550);
+    }
+
     // 4-column metric card
     final m = analysis.metrics;
     final kneeStr =
@@ -746,7 +799,7 @@ class HighlightVideoExporter {
       centerX: 454,
       topY: 616,
       label: ballArc != null && ballArc.isEstimated ? 'EST. ARC' : 'ARC',
-      value: ballArc != null ? '${ballArc.launchAngleDeg.round()}°' : '--',
+      value: ballArc != null ? ballArc.arcMetricValue(isZh: isZh) : '--',
       color: theme.arcColorHexes.length >= 2
           ? Color(theme.arcColorHexes[1])
           : primaryColor,
@@ -813,6 +866,48 @@ class HighlightVideoExporter {
       throw const VideoExportException('Could not encode end-card PNG.');
     }
     return byteData.buffer.asUint8List();
+  }
+
+  void _drawSwishStamp(
+    Canvas canvas, {
+    required double centerX,
+    required double topY,
+  }) {
+    const label = 'SWISH ✓';
+    final tp = TextPainter(
+      text: const TextSpan(
+        text: label,
+        style: TextStyle(
+          color: AppColors.accent,
+          fontSize: 14,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 1.6,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final pillW = tp.width + 26;
+    final pillH = tp.height + 10;
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(centerX - pillW / 2, topY, pillW, pillH),
+      const Radius.circular(99),
+    );
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = AppColors.accent.withValues(alpha: 0.25)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+    canvas.drawRRect(rect, Paint()..color = const Color(0xE009261B));
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = AppColors.accent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+    tp.paint(canvas, Offset(centerX - tp.width / 2, topY + 5));
   }
 
   void _drawWatermark(Canvas canvas, Size logicalSize) {

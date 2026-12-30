@@ -233,6 +233,12 @@ class AppLocalizations {
         'Broadcast parabolic ball trail with launch angle callout',
         '转播级发光抛物线轨迹与出手仰角标注',
       );
+  String get includeSwishLabel => _t('SWISH ✓ Made Stamp', '叠加空心命中 SWISH ✓ 徽章');
+  String get includeSwishSub => _t(
+        'Celebration stamp after follow-through & on end-card',
+        '球进后与结尾战绩卡展示高光命中印章',
+      );
+  String get highArcLabel => _t('HIGH ARC', '高弧线');
   String get watermarkIncludedNote => _t(
         'Free export: 540p with subtle ArcForm watermark.',
         '免费版导出：540p 含底部精简 ArcForm 水印。',

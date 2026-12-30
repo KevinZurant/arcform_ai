@@ -226,5 +226,41 @@ void main() {
       expect(fixedWrist.x, closeTo(392.0, 1.0));
       expect(fixedWrist.y, closeTo(418.0, 1.0));
     });
+
+    test('clamps stretched multi-joint arm outlier exceeding 1.55x median limb length', () {
+      PoseFrame makeValid(int ts, double shoulderY) => PoseFrame(
+            timestampMs: ts,
+            imageWidth: 720,
+            imageHeight: 1280,
+            landmarks: {
+              PoseLandmarkId.rightShoulder: PosePoint(x: 360, y: shoulderY),
+              PoseLandmarkId.rightHip: PosePoint(x: 360, y: shoulderY + 120),
+              PoseLandmarkId.rightElbow: PosePoint(x: 360, y: shoulderY - 50),
+              PoseLandmarkId.rightWrist: PosePoint(x: 360, y: shoulderY - 95),
+            },
+          );
+
+      final smoothed = PoseSequenceSmoother.fillShortGaps([
+        makeValid(0, 500),
+        const PoseFrame(
+          timestampMs: 50,
+          imageWidth: 720,
+          imageHeight: 1280,
+          landmarks: {
+            PoseLandmarkId.rightShoulder: PosePoint(x: 360, y: 500),
+            PoseLandmarkId.rightHip: PosePoint(x: 360, y: 620),
+            // Both elbow and wrist spike far upward (>2.5x arm length)
+            PoseLandmarkId.rightElbow: PosePoint(x: 320, y: 340),
+            PoseLandmarkId.rightWrist: PosePoint(x: 300, y: 180),
+          },
+        ),
+        makeValid(100, 500),
+      ]);
+
+      final fixedElbow = smoothed[1][PoseLandmarkId.rightElbow]!;
+      final fixedWrist = smoothed[1][PoseLandmarkId.rightWrist]!;
+      expect(fixedElbow.y, closeTo(450.0, 2.0));
+      expect(fixedWrist.y, closeTo(405.0, 2.0));
+    });
   });
 }

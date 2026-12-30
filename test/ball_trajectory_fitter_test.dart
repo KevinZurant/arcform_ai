@@ -328,5 +328,52 @@ void main() {
       final legacyDecoded = ShotAnalysis.fromJson(legacyJson);
       expect(legacyDecoded.ballArc, isNull);
     });
+
+    test('perspective-aware arc labels mark steep 2D rear-angle arcs as HIGH ARC', () {
+      const normalArc = BallArcTrajectory(
+        releaseTimestampMs: 0,
+        endTimestampMs: 800,
+        imageWidth: 720,
+        imageHeight: 1280,
+        launchAngleDeg: 48.0,
+        isEstimated: false,
+        confidence: 0.9,
+        apexPoint: BallTrajectoryPoint(timestampMs: 400, x: 360, y: 300),
+        points: [],
+      );
+      expect(normalArc.isHighPerspectiveAngle, isFalse);
+      expect(normalArc.arcPillLabel(), 'ARC 48°');
+      expect(normalArc.arcMetricValue(), '48°');
+
+      const estArc = BallArcTrajectory(
+        releaseTimestampMs: 0,
+        endTimestampMs: 800,
+        imageWidth: 720,
+        imageHeight: 1280,
+        launchAngleDeg: 48.0,
+        isEstimated: true,
+        confidence: 0.35,
+        apexPoint: BallTrajectoryPoint(timestampMs: 400, x: 360, y: 300),
+        points: [],
+      );
+      expect(estArc.isHighPerspectiveAngle, isFalse);
+      expect(estArc.arcPillLabel(), 'EST. ARC 48°');
+
+      const steepArc = BallArcTrajectory(
+        releaseTimestampMs: 0,
+        endTimestampMs: 800,
+        imageWidth: 720,
+        imageHeight: 1280,
+        launchAngleDeg: 76.0,
+        isEstimated: false,
+        confidence: 0.9,
+        apexPoint: BallTrajectoryPoint(timestampMs: 400, x: 360, y: 260),
+        points: [],
+      );
+      expect(steepArc.isHighPerspectiveAngle, isTrue);
+      expect(steepArc.arcPillLabel(), 'HIGH ARC');
+      expect(steepArc.arcMetricValue(), 'HIGH');
+      expect(steepArc.arcMetricValue(isZh: true), '高弧');
+    });
   });
 }

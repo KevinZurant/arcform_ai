@@ -71,6 +71,23 @@ class BallArcTrajectory {
     required this.points,
   });
 
+  /// True when a tracked arc appears steeper than `62°` due to an oblique
+  /// rear camera foreshortening horizontal flight speed in 2D projection.
+  bool get isHighPerspectiveAngle => !isEstimated && launchAngleDeg > 62.0;
+
+  /// Human-readable pill label for HUD and video callouts.
+  String arcPillLabel() {
+    if (isEstimated) return 'EST. ARC ${launchAngleDeg.round()}°';
+    if (isHighPerspectiveAngle) return 'HIGH ARC';
+    return 'ARC ${launchAngleDeg.round()}°';
+  }
+
+  /// Compact metric value for broadcast stat bars and end-cards.
+  String arcMetricValue({bool isZh = false}) {
+    if (isHighPerspectiveAngle) return isZh ? '高弧' : 'HIGH';
+    return '${launchAngleDeg.round()}°';
+  }
+
   /// Returns all sampled trajectory points at or before [timestampMs].
   List<BallTrajectoryPoint> pointsUpTo(int timestampMs) {
     if (points.isEmpty || timestampMs < releaseTimestampMs) return const [];

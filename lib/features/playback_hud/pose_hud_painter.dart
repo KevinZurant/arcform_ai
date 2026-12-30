@@ -28,6 +28,10 @@ class PoseHudPainter extends CustomPainter {
   final int? arcDisplayTimestampMs;
   final List<Color>? arcColors;
   final bool isActiveShotWindow;
+  final bool coverFit;
+  final double topBadgeOffsetY;
+  final bool ghostPillTopRight;
+  final bool showGhostPill;
 
   const PoseHudPainter({
     required this.frame,
@@ -43,6 +47,10 @@ class PoseHudPainter extends CustomPainter {
     this.arcDisplayTimestampMs,
     this.arcColors,
     this.isActiveShotWindow = true,
+    this.coverFit = false,
+    this.topBadgeOffsetY = 12.0,
+    this.ghostPillTopRight = false,
+    this.showGhostPill = true,
   });
 
   static const _torsoLegConnections = [
@@ -68,6 +76,7 @@ class PoseHudPainter extends CustomPainter {
       srcWidth: frame.imageWidth <= 0 ? 720 : frame.imageWidth,
       srcHeight: frame.imageHeight <= 0 ? 1280 : frame.imageHeight,
       dstSize: size,
+      coverFit: coverFit,
     );
 
     final isRight = shootingHand == ShootingHand.right;
@@ -466,7 +475,8 @@ class PoseHudPainter extends CustomPainter {
       );
     }
 
-    // Bottom-left Pro Form / Archetype pill with signed elbow delta
+    // Bottom-left (or top-right on full-bleed reels) Pro Form / Archetype pill
+    if (!showGhostPill) return;
     final targetStr = ghost.targetElbowAngle.toStringAsFixed(0);
     final prefix = ghost.archetypeLabel ?? 'PRO FORM';
     final label = ghost.elbowDeltaDeg == null
@@ -486,8 +496,15 @@ class PoseHudPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout();
 
+    final pillW = tp.width + 18;
+    final pillH = tp.height + 10;
+    final pillLeft = ghostPillTopRight ? size.width - pillW - 12 : 12.0;
+    final pillTop = ghostPillTopRight
+        ? topBadgeOffsetY
+        : size.height - pillH - 12;
+
     final rect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(12, size.height - tp.height - 22, tp.width + 18, tp.height + 10),
+      Rect.fromLTWH(pillLeft, pillTop, pillW, pillH),
       const Radius.circular(99),
     );
     canvas.drawRRect(rect, Paint()..color = const Color(0xD90B0D10));
@@ -498,7 +515,7 @@ class PoseHudPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1,
     );
-    tp.paint(canvas, Offset(21, size.height - tp.height - 17));
+    tp.paint(canvas, Offset(pillLeft + 9, pillTop + 5));
   }
 
   void _drawBallArc(
@@ -592,8 +609,7 @@ class PoseHudPainter extends CustomPainter {
 
     // Floating broadcast launch-arc pill near the visible apex/highest point
     final apexOffset = offsets.reduce((a, b) => a.dy <= b.dy ? a : b);
-    final labelPrefix = arc.isEstimated ? 'EST. ARC' : 'ARC';
-    final labelText = '$labelPrefix ${arc.launchAngleDeg.round()}°';
+    final labelText = arc.arcPillLabel();
     final tp = TextPainter(
       text: TextSpan(
         text: labelText,
@@ -609,11 +625,12 @@ class PoseHudPainter extends CustomPainter {
 
     final pillW = tp.width + 16;
     final pillH = tp.height + 8;
+    final minTop = topBadgeOffsetY + 34.0;
     final pillLeft = (apexOffset.dx - pillW / 2)
         .clamp(8.0, max(8.0, size.width - pillW - 8.0))
         .toDouble();
     final pillTop = (apexOffset.dy - pillH - 12)
-        .clamp(42.0, max(42.0, size.height - pillH - 12.0))
+        .clamp(minTop, max(minTop, size.height - pillH - 12.0))
         .toDouble();
     final pillRect = RRect.fromRectAndRadius(
       Rect.fromLTWH(pillLeft, pillTop, pillW, pillH),
@@ -711,7 +728,7 @@ class PoseHudPainter extends CustomPainter {
     )..layout();
 
     final rect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(12, 12, tp.width + 18, tp.height + 10),
+      Rect.fromLTWH(12, topBadgeOffsetY, tp.width + 18, tp.height + 10),
       const Radius.circular(99),
     );
     canvas.drawRRect(rect, Paint()..color = const Color(0xD90B0D10));
@@ -722,7 +739,7 @@ class PoseHudPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
-    tp.paint(canvas, const Offset(21, 17));
+    tp.paint(canvas, Offset(21, topBadgeOffsetY + 5));
   }
 
   @override
@@ -738,6 +755,10 @@ class PoseHudPainter extends CustomPainter {
         oldDelegate.ballArc != ballArc ||
         oldDelegate.arcDisplayTimestampMs != arcDisplayTimestampMs ||
         oldDelegate.arcColors != arcColors ||
+        oldDelegate.coverFit != coverFit ||
+        oldDelegate.topBadgeOffsetY != topBadgeOffsetY ||
+        oldDelegate.ghostPillTopRight != ghostPillTopRight ||
+        oldDelegate.showGhostPill != showGhostPill ||
         oldDelegate.isActiveShotWindow != isActiveShotWindow;
   }
 }
@@ -751,12 +772,21 @@ class _FitTransform {
     required double srcWidth,
     required double srcHeight,
     required Size dstSize,
-  })  : scale = min(dstSize.width / srcWidth, dstSize.height / srcHeight),
+    bool coverFit = false,
+  })  : scale = coverFit
+            ? max(dstSize.width / srcWidth, dstSize.height / srcHeight)
+            : min(dstSize.width / srcWidth, dstSize.height / srcHeight),
         offsetX = (dstSize.width -
-                srcWidth * min(dstSize.width / srcWidth, dstSize.height / srcHeight)) /
+                srcWidth *
+                    (coverFit
+                        ? max(dstSize.width / srcWidth, dstSize.height / srcHeight)
+                        : min(dstSize.width / srcWidth, dstSize.height / srcHeight))) /
             2,
         offsetY = (dstSize.height -
-                srcHeight * min(dstSize.width / srcWidth, dstSize.height / srcHeight)) /
+                srcHeight *
+                    (coverFit
+                        ? max(dstSize.width / srcWidth, dstSize.height / srcHeight)
+                        : min(dstSize.width / srcWidth, dstSize.height / srcHeight))) /
             2;
 
   Offset map(PosePoint p) => Offset(p.x * scale + offsetX, p.y * scale + offsetY);

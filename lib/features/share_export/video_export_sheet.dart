@@ -45,6 +45,7 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
   final HighlightVideoExporter _exporter = HighlightVideoExporter();
   late bool _includeGhost;
   late bool _includeArc;
+  late bool _includeSwishBadge;
   ReelVisualTheme _selectedTheme = ReelVisualTheme.broadcastOrange;
   bool _isExporting = false;
   bool _isSaving = false;
@@ -58,6 +59,7 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
     super.initState();
     _includeGhost = widget.initialIncludeGhost;
     _includeArc = widget.initialIncludeArc;
+    _includeSwishBadge = widget.analysis.isMade == true;
   }
 
   Future<void> _generateVideo() async {
@@ -83,6 +85,7 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
         followThroughLabel: l10n.phaseFollowThrough,
         liveLabel: l10n.phaseLive,
         includeArc: _includeArc,
+        includeSwishBadge: _includeSwishBadge,
         highDefinition: isPro,
         theme: _selectedTheme,
         ballArc: widget.ballArc,
@@ -327,6 +330,35 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
                   onChanged: _isExporting
                       ? null
                       : (v) => setState(() => _includeArc = v),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: SwitchListTile(
+                  value: _includeSwishBadge,
+                  activeThumbColor: AppColors.accent,
+                  title: Text(
+                    l10n.includeSwishLabel,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    l10n.includeSwishSub,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onChanged: _isExporting
+                      ? null
+                      : (v) => setState(() => _includeSwishBadge = v),
                 ),
               ),
               const SizedBox(height: 12),
