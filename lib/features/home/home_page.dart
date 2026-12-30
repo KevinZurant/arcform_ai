@@ -10,6 +10,7 @@ import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/monetization_service.dart';
+import '../../core/services/video_picker_service.dart';
 import 'home_viewmodel.dart';
 
 class HomePage extends StatefulWidget {
@@ -20,7 +21,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final ImagePicker _picker = ImagePicker();
+  final VideoPickerService _videoPicker = VideoPickerService();
   bool _isImportingVideo = false;
 
   Future<void> _openAnalyzeSheet() async {
@@ -155,12 +156,11 @@ class _HomePageState extends State<HomePage> {
     final l10n = AppLocalizations.of(context);
     setState(() => _isImportingVideo = true);
 
-    XFile? file;
+    String? videoPath;
     try {
-      // On iOS, PHPicker dismisses back to HomePage while copying/downloading
-      // the selected video asynchronously; keep _isImportingVideo active until
-      // it resolves and surface any PlatformException instead of failing silently.
-      file = await _picker.pickVideo(
+      // On iOS, the native bridge copies PHPicker/camera video safely into a
+      // UUID temp path (avoiding image_picker_ios filename formatting bugs).
+      videoPath = await _videoPicker.pickVideo(
         source: source,
         maxDuration:
             source == ImageSource.camera ? const Duration(seconds: 12) : null,
@@ -175,7 +175,7 @@ class _HomePageState extends State<HomePage> {
 
     if (!mounted) return;
     setState(() => _isImportingVideo = false);
-    if (file == null) return;
+    if (videoPath == null || videoPath.isEmpty) return;
 
     final settings = context.read<AppSettingsViewModel>();
     final homeVm = context.read<HomeViewModel>();
@@ -237,7 +237,7 @@ class _HomePageState extends State<HomePage> {
 
     try {
       final analysis = await homeVm.analyzeVideoClip(
-        videoPath: file.path,
+        videoPath: videoPath,
         hand: settings.shootingHand,
         languageCode: lang,
         coachService: settings.createCoachService(),

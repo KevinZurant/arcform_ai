@@ -68,6 +68,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>ArcForm needs camera access so you can record basketball shots for biomechanical analysis.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ArcForm needs microphone access to record basketball shot videos with the camera.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ArcForm accesses your photo library so you can import shooting videos for pose analysis.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
