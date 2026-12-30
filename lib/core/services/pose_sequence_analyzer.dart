@@ -1,6 +1,7 @@
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 import '../geometry/pose_point.dart';
+import '../geometry/pose_sequence_smoother.dart';
 import '../geometry/shot_phase_detector.dart';
 import '../models/shooting_hand.dart';
 import '../models/shot_metrics.dart';
@@ -81,7 +82,8 @@ class PoseSequenceAnalyzer {
     }
 
     onProgress?.call(0.85, 'analyzing');
-    final metrics = ShotPhaseDetector.analyzeSequence(poseFrames, hand);
+    final smoothedFrames = PoseSequenceSmoother.fillShortGaps(poseFrames);
+    final metrics = ShotPhaseDetector.analyzeSequence(smoothedFrames, hand);
     if (metrics == null) {
       throw const ShotNotDetectedException(
         'Could not detect a complete shooting motion. Try a clear side-angle clip.',
@@ -98,7 +100,7 @@ class PoseSequenceAnalyzer {
     ];
 
     return SequenceAnalysisResult(
-      frames: poseFrames,
+      frames: smoothedFrames,
       metrics: metrics,
       keyframeImagePaths: keyframes,
     );

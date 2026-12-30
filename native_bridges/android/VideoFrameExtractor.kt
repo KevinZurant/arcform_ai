@@ -14,13 +14,7 @@ import java.util.concurrent.Executors
 import kotlin.math.min
 
 /**
- * Lightweight native frame extractor replacing the deprecated ffmpeg_kit_flutter package.
- *
- * Registration inside MainActivity.kt (after running scripts/bootstrap_platforms.ps1):
- *   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
- *       super.configureFlutterEngine(flutterEngine)
- *       VideoFrameExtractor.register(this, flutterEngine.dartExecutor.binaryMessenger)
- *   }
+ * Reference template synced with android/app/src/main/kotlin/com/arcform/arcform_ai/VideoFrameExtractor.kt.
  */
 class VideoFrameExtractor(private val context: Context) : MethodChannel.MethodCallHandler {
 
@@ -37,11 +31,14 @@ class VideoFrameExtractor(private val context: Context) : MethodChannel.MethodCa
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "extractFrames") {
-            result.notImplemented()
-            return
+        when (call.method) {
+            "extractFrames" -> handleExtractFrames(call, result)
+            "extractFramesAtTimestamps" -> handleExtractAtTimestamps(call, result)
+            else -> result.notImplemented()
         }
+    }
 
+    private fun handleExtractFrames(call: MethodCall, result: MethodChannel.Result) {
         val videoPath = call.argument<String>("videoPath")
         val targetFps = (call.argument<Int>("targetFps") ?: 15).coerceIn(5, 30)
         val maxDurationSec = (call.argument<Int>("maxDurationSec") ?: 10).coerceIn(1, 30)
@@ -80,23 +77,7 @@ class VideoFrameExtractor(private val context: Context) : MethodChannel.MethodCa
                         MediaMetadataRetriever.OPTION_CLOSEST,
                     )
                     if (bitmap != null) {
-                        val resized = downscaleIfNeeded(bitmap, maxSide = 960)
-                        val file = File(outDir, "frame_${index.toString().padStart(4, '0')}.jpg")
-                        FileOutputStream(file).use { stream ->
-                            resized.compress(Bitmap.CompressFormat.JPEG, 82, stream)
-                        }
-
-                        frames.add(
-                            mapOf(
-                                "path" to file.absolutePath,
-                                "timestampMs" to tsMs.toInt(),
-                                "width" to resized.width,
-                                "height" to resized.height,
-                            ),
-                        )
-
-                        if (resized !== bitmap) resized.recycle()
-                        bitmap.recycle()
+                        frames.add(saveBitmap(bitmap, outDir, index, tsMs.toInt()))
                         index++
                     }
                     tsMs += stepMs
@@ -112,6 +93,72 @@ class VideoFrameExtractor(private val context: Context) : MethodChannel.MethodCa
                 }
             }
         }
+    }
+
+    private fun handleExtractAtTimestamps(call: MethodCall, result: MethodChannel.Result) {
+        val videoPath = call.argument<String>("videoPath")
+        val rawTimestamps = call.argument<List<Any>>("timestampsMs") ?: emptyList()
+        val timestampsMs = rawTimestamps.mapNotNull { (it as? Number)?.toInt() }
+
+        if (videoPath.isNullOrBlank() || !File(videoPath).exists()) {
+            result.error("INVALID_PATH", "Video file does not exist.", null)
+            return
+        }
+        if (timestampsMs.isEmpty()) {
+            result.success(emptyList<Map<String, Any>>())
+            return
+        }
+
+        executor.execute {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(videoPath)
+                val outDir = File(context.cacheDir, "arcform_hl_${System.currentTimeMillis()}")
+                outDir.mkdirs()
+
+                val frames = ArrayList<Map<String, Any>>()
+                timestampsMs.forEachIndexed { index, tsMs ->
+                    val bitmap = retriever.getFrameAtTime(
+                        tsMs.coerceAtLeast(0).toLong() * 1000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST,
+                    )
+                    if (bitmap != null) {
+                        frames.add(saveBitmap(bitmap, outDir, index, tsMs))
+                    }
+                }
+
+                mainHandler.post { result.success(frames) }
+            } catch (e: Exception) {
+                postError(result, "EXTRACT_FAILED", e.message ?: "Frame extraction failed.")
+            } finally {
+                try {
+                    retriever.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun saveBitmap(
+        bitmap: Bitmap,
+        outDir: File,
+        index: Int,
+        timestampMs: Int,
+    ): Map<String, Any> {
+        val resized = downscaleIfNeeded(bitmap, maxSide = 960)
+        val file = File(outDir, "frame_${index.toString().padStart(4, '0')}.jpg")
+        FileOutputStream(file).use { stream ->
+            resized.compress(Bitmap.CompressFormat.JPEG, 82, stream)
+        }
+        val map = mapOf(
+            "path" to file.absolutePath,
+            "timestampMs" to timestampMs,
+            "width" to resized.width,
+            "height" to resized.height,
+        )
+        if (resized !== bitmap) resized.recycle()
+        bitmap.recycle()
+        return map
     }
 
     private fun downscaleIfNeeded(src: Bitmap, maxSide: Int): Bitmap {

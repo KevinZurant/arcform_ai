@@ -7,7 +7,7 @@
 //   AI_API_KEY       (falls back to GEMINI_API_KEY if unset)
 // Optional secrets:
 //   AI_BASE_URL      (default: https://generativelanguage.googleapis.com/v1beta/openai)
-//   AI_MODEL         (default: gemini-2.5-flash)
+//   AI_MODEL         (default: gemini-3-flash-preview)
 //   AI_SUPPORTS_VISION ("true" | "false"; auto-false when model matches /deepseek/i)
 
 const CORS_HEADERS: Record<string, string> = {
@@ -66,7 +66,7 @@ Deno.serve(async (req: Request) => {
     Deno.env.get('AI_BASE_URL') ??
     'https://generativelanguage.googleapis.com/v1beta/openai';
   const baseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
-  const model = (Deno.env.get('AI_MODEL') ?? 'gemini-2.5-flash').trim();
+  const model = (Deno.env.get('AI_MODEL') ?? 'gemini-3-flash-preview').trim();
   const visionFlag = Deno.env.get('AI_SUPPORTS_VISION')?.trim().toLowerCase();
   const supportsVision =
     visionFlag === 'true'
@@ -108,7 +108,11 @@ Respond ONLY in ${lang} with valid JSON matching this exact schema:
 }
 
 Trust the measured MediaPipe angles—never invent contradictory degree measurements.
-If keyframes are attached (order: Set Point, Release, Follow-Through), also note visible wrist snap, balance, or guide-hand habits.`;
+If keyframes are attached (order: Set Point, Release, Follow-Through), inspect and comment specifically on:
+- guide-hand thumb flick or early separation,
+- shooting elbow stacking and wrist snap/gooseneck follow-through,
+- release arc height / launch pocket clarity,
+- lower-body balance and landing control.`;
 
   const metricsPrompt = `Measured biomechanics JSON:\n${JSON.stringify(payload.metrics, null, 2)}`;
 

@@ -31,6 +31,11 @@ abstract class VideoFrameExtractor {
     int targetFps = 15,
     int maxDurationSec = 10,
   });
+
+  Future<List<ExtractedFrame>> extractFramesAtTimestamps(
+    String videoPath,
+    List<int> timestampsMs,
+  );
 }
 
 /// Production implementation backed by the lightweight native bridges in
@@ -77,6 +82,42 @@ class MethodChannelVideoFrameExtractor implements VideoFrameExtractor {
     } on PlatformException catch (e) {
       throw FrameExtractionException(
         e.message ?? 'Failed to extract video frames (${e.code}).',
+      );
+    }
+  }
+
+  @override
+  Future<List<ExtractedFrame>> extractFramesAtTimestamps(
+    String videoPath,
+    List<int> timestampsMs,
+  ) async {
+    if (timestampsMs.isEmpty) return const [];
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>(
+        'extractFramesAtTimestamps',
+        <String, dynamic>{
+          'videoPath': videoPath,
+          'timestampsMs': timestampsMs,
+        },
+      );
+
+      if (raw == null || raw.isEmpty) {
+        throw const FrameExtractionException(
+          'No frames were extracted for the highlight clip.',
+        );
+      }
+
+      return raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map(ExtractedFrame.fromMap)
+          .toList();
+    } on MissingPluginException {
+      throw const FrameExtractionException(
+        'Native VideoFrameExtractor bridge is not registered.',
+      );
+    } on PlatformException catch (e) {
+      throw FrameExtractionException(
+        e.message ?? 'Failed to extract highlight frames (${e.code}).',
       );
     }
   }

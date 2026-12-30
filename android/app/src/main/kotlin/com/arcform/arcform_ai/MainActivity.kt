@@ -7,5 +7,6 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         VideoFrameExtractor.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        VideoHighlightExporter.register(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 }

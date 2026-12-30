@@ -120,12 +120,34 @@ class AppLocalizations {
   String get phaseRelease => _t('RELEASE', '出手瞬间');
   String get phaseFollowThrough => _t('FOLLOW-THROUGH', '压腕跟随');
   String get phaseLive => _t('PLAYBACK', '回放中');
+  String get phasePreShot => _t('PRE-SHOT', '准备 / 跑动');
+  String get phasePostShot => _t('POST-SHOT', '出手后');
+  String get phaseShotMotion => _t('SHOT MOTION', '投篮动作');
+  String get shotWindowLabel => _t('Shot Window', '投篮区间');
+  String get loopShotOnly => _t('Loop Shot', '只看投篮');
+  String get fullClipLabel => _t('Full Clip', '完整视频');
   String get setShort => _t('SET', '举球');
   String get relShort => _t('REL', '出手');
   String get ftShort => _t('FT', '跟随');
   String get hudOn => _t('HUD ON', '骨骼开');
   String get hudOff => _t('HUD OFF', '骨骼关');
+  String get ghostOn => _t('GHOST ON', '虚影开');
+  String get ghostOff => _t('GHOST OFF', '虚影关');
   String get shareCard => _t('Share Card', '分享海报');
+  String get exportSlowMoVideo => _t('Export Slow-Mo Video', '导出慢放短视频');
+  String get posterCardButton => _t('Poster Card', '诊断海报');
+  String get lockedFixesTitle => _t(
+        'Unlock Priority Fixes & Custom Drills',
+        '解锁重点改进建议与专属训练',
+      );
+  String get lockedFixesBody => _t(
+        'See the exact adjustments hurting your arc plus two targeted drills tailored to your release.',
+        '查看影响你命中率的关键问题，以及量身定制的针对性训练方案。',
+      );
+  String get unlockWithTrial => _t(
+        'Start 3-Day Free Trial',
+        '开启 3 天免费试用',
+      );
   String get aiCoachReport => _t('AI COACH REPORT', 'AI 私教诊断');
   String get localCoachBadge => _t('ON-DEVICE COACH', '本地规则教练');
   String get geminiCoachBadge => _t('CLOUD AI COACH', '云端 AI 私教');
@@ -162,6 +184,44 @@ class AppLocalizations {
         '刚用 ArcForm AI 拆解了我的投篮动作！',
       );
 
+  // Video Export Sheet
+  String get exportVideoTitle => _t('Slow-Mo Highlight Clip', '导出慢放高光短视频');
+  String get exportVideoSubtitle => _t(
+        '9:16 vertical MP4 · skeleton HUD & release freeze-frame',
+        '9:16 竖屏 MP4 · 霓虹骨骼 + 出手瞬间定格',
+      );
+  String get includeGhostLabel => _t('Include Pro Form Ghost', '叠加职业标准虚影');
+  String get includeGhostSub => _t(
+        'Cyan reference skeleton with live elbow delta',
+        '叠加青色标准出手骨骼并实时显示角度差值',
+      );
+  String get watermarkIncludedNote => _t(
+        'Free export includes a subtle ArcForm watermark.',
+        '免费版导出包含底部精简 ArcForm 水印。',
+      );
+  String get watermarkFreeNote => _t(
+        'Pro active — watermark-free HD export enabled.',
+        '已开通 Pro — 无水印高清导出已启用。',
+      );
+  String get removeWithPro => _t('Remove', '去水印');
+  String get generateHighlightBtn => _t(
+        'Generate Slow-Mo MP4',
+        '生成慢放高光视频',
+      );
+  String get exportStageExtracting => _t('Extracting shot clip...', '正在截取投篮片段...');
+  String get exportStageCompositing => _t('Compositing HUD frames...', '正在合成骨骼画面...');
+  String get exportStageEncoding => _t('Encoding H.264 MP4...', '正在编码生成 MP4...');
+  String get exportReady => _t(
+        'Highlight clip ready to save or post!',
+        '高光慢放视频已生成，可立即保存或分享！',
+      );
+  String get saveVideoToPhotos => _t('Save Video', '保存视频');
+  String get videoSavedToPhotos => _t('Video saved to Photos!', '视频已保存到相册！');
+  String get exportWebNotice => _t(
+        'MP4 highlight encoding runs on Android and iOS devices. In Chrome preview, you can export the static Poster Card instead.',
+        'MP4 慢放视频编码需在 Android 或 iOS 真机运行；浏览器预览可先导出静态诊断海报。',
+      );
+
   // Paywall
   String get paywallTitle => _t('Unlock ArcForm Pro', '解锁 ArcForm Pro');
   String get paywallSubtitle => _t(
@@ -169,20 +229,20 @@ class AppLocalizations {
         '让每一次投篮训练都变得可量化、可进步。',
       );
   String get paywallFeature1 => _t(
-        'Unlimited video shot breakdowns',
-        '无限次投篮视频分析',
+        'Unlimited video breakdowns & full AI priority fixes + drills',
+        '无限次视频拆解 + 解锁全部改进建议与训练动作',
       );
   String get paywallFeature2 => _t(
-        'Cloud AI Coach (Qwen-VL / Gemini / DeepSeek)',
+        'Cloud Vision AI Coach (Qwen-VL / Gemini / DeepSeek)',
         '云端多模态 AI 私教（支持千问 / Gemini / DeepSeek）',
       );
   String get paywallFeature3 => _t(
-        'Full form-score trends & shot consistency tracking',
-        '完整评分趋势图与投篮一致性追踪',
+        'Watermark-free Slow-Mo HUD highlight MP4 exports',
+        '无水印慢放骨骼 HUD 高光短视频导出',
       );
   String get paywallFeature4 => _t(
-        'High-resolution diagnostic poster exports',
-        '高清诊断海报导出与分享',
+        'Pro Form Ghost comparison & consistency trends',
+        '职业标准虚影对比与投篮一致性趋势追踪',
       );
   String get bestValue => _t('BEST VALUE · 3-DAY FREE TRIAL', '最超值 · 3 天免费试用');
   String get annualPlan => _t('Annual Pro', '年度会员');

@@ -87,10 +87,11 @@ flutter run
      ```powershell
      supabase secrets set AI_BASE_URL=https://api.deepseek.com/v1 AI_MODEL=deepseek-chat AI_SUPPORTS_VISION=false AI_API_KEY=your_key
      ```
-   - **Gemini 2.5 Flash (default overseas vision coach):**
+   - **Gemini 3 Flash (default overseas vision coach):**
      ```powershell
-     supabase secrets set AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai AI_MODEL=gemini-2.5-flash AI_SUPPORTS_VISION=true AI_API_KEY=your_key
+     supabase secrets set AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai AI_MODEL=gemini-3-flash-preview AI_SUPPORTS_VISION=true AI_API_KEY=your_key
      ```
+     *(For faster/cheaper calls, set `AI_MODEL=gemini-3.1-flash-lite`.)*
 4. Open **ArcForm → Settings → Supabase Project URL** and paste `https://YOUR_PROJECT_REF.supabase.co` (or inject it via `--dart-define=SUPABASE_URL=...`).
 
 ---

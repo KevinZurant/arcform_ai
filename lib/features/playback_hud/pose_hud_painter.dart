@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/geometry/geometry_math.dart';
 import '../../core/geometry/pose_point.dart';
+import '../../core/geometry/pro_ghost_generator.dart';
 import '../../core/models/shooting_hand.dart';
 
 /// Upgraded NBA-broadcast-style skeleton HUD painter.
@@ -19,6 +20,9 @@ class PoseHudPainter extends CustomPainter {
   final bool showGrid;
   final String? phaseLabel;
   final Color phaseColor;
+  final ProGhostOverlayData? proGhost;
+  final bool showGhost;
+  final bool isActiveShotWindow;
 
   const PoseHudPainter({
     required this.frame,
@@ -27,7 +31,12 @@ class PoseHudPainter extends CustomPainter {
     this.showGrid = false,
     this.phaseLabel,
     this.phaseColor = AppColors.accent,
+    this.proGhost,
+    this.showGhost = false,
+    this.isActiveShotWindow = true,
   });
+
+  static const Color _ghostCyan = Color(0xFF38BDF8);
 
   static const _torsoLegConnections = [
     [PoseLandmarkId.leftShoulder, PoseLandmarkId.rightShoulder],
@@ -73,15 +82,93 @@ class PoseHudPainter extends CustomPainter {
     final guideWrist =
         isRight ? PoseLandmarkId.leftWrist : PoseLandmarkId.rightWrist;
 
+    final hip = frame[hipId];
+    final shoulder = frame[shoulderId];
+
+    // Adapt stroke widths and joint radii to apparent on-screen body size so
+    // distant full-court gym clips stay crisp instead of chunky.
+    double? renderedTorsoPx;
+    if (GeometryMath.isVisible(shoulder) && GeometryMath.isVisible(hip)) {
+      renderedTorsoPx =
+          (transform.map(shoulder!) - transform.map(hip!)).distance;
+    } else if (proGhost != null) {
+      final gs = proGhost!.ghostFrame[shoulderId];
+      final gh = proGhost!.ghostFrame[hipId];
+      if (gs != null && gh != null) {
+        renderedTorsoPx = (transform.map(gs) - transform.map(gh)).distance;
+      }
+    }
+    final bodyScale =
+        renderedTorsoPx == null ? 1.0 : (renderedTorsoPx / 150.0).clamp(0.45, 1.1);
+
+    // Outside the active shooting window (e.g., pre-shot running/dribbling or
+    // post-shot walk-off), keep tracking understated with no ghost or angle badges.
+    if (!isActiveShotWindow) {
+      final mutedLine = Paint()
+        ..color = Colors.white.withValues(alpha: 0.28)
+        ..strokeWidth = 1.9 * bodyScale
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+
+      for (final pair in _torsoLegConnections) {
+        _drawSegment(canvas, transform, pair[0], pair[1], mutedLine);
+      }
+      _drawSegment(canvas, transform, guideShoulder, guideElbow, mutedLine);
+      _drawSegment(canvas, transform, guideElbow, guideWrist, mutedLine);
+      _drawSegment(canvas, transform, shoulderId, elbowId, mutedLine);
+      _drawSegment(canvas, transform, elbowId, wristId, mutedLine);
+
+      final noseMuted = frame[PoseLandmarkId.nose];
+      if (GeometryMath.isVisible(noseMuted)) {
+        canvas.drawCircle(
+          transform.map(noseMuted!),
+          9.5 * bodyScale,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.24)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5 * bodyScale,
+        );
+      }
+      for (final entry in frame.landmarks.entries) {
+        if (!GeometryMath.isVisible(entry.value)) continue;
+        canvas.drawCircle(
+          transform.map(entry.value),
+          2.2 * bodyScale,
+          Paint()..color = Colors.white.withValues(alpha: 0.34),
+        );
+      }
+      if (phaseLabel != null && phaseLabel!.isNotEmpty) {
+        _drawPhaseBadge(canvas, phaseLabel!, phaseColor);
+      }
+      return;
+    }
+
+    // 0. Draw Pro Form Ghost beneath the user's skeleton so user lines stay crisp on top.
+    if (showGhost && proGhost != null) {
+      _drawProGhost(
+        canvas,
+        size,
+        transform,
+        proGhost!,
+        bodyScale: bodyScale,
+        shoulderId: shoulderId,
+        elbowId: elbowId,
+        wristId: wristId,
+        hipId: hipId,
+        kneeId: kneeId,
+        ankleId: ankleId,
+      );
+    }
+
     final basePaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.72)
-      ..strokeWidth = 2.4
+      ..strokeWidth = 2.4 * bodyScale
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
     final guidePaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.42)
-      ..strokeWidth = 2.0
+      ..strokeWidth = 2.0 * bodyScale
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
@@ -95,11 +182,9 @@ class PoseHudPainter extends CustomPainter {
     _drawSegment(canvas, transform, guideElbow, guideWrist, guidePaint);
 
     // 3. Vertical torso reference line (hip upward)
-    final hip = frame[hipId];
-    final shoulder = frame[shoulderId];
     if (GeometryMath.isVisible(hip) && GeometryMath.isVisible(shoulder)) {
       final hipPos = transform.map(hip!);
-      final refTop = Offset(hipPos.dx, transform.map(shoulder!).dy - 36);
+      final refTop = Offset(hipPos.dx, transform.map(shoulder!).dy - 36 * bodyScale);
       _drawDashedLine(
         canvas,
         hipPos,
@@ -121,14 +206,14 @@ class PoseHudPainter extends CustomPainter {
     final armColor = _elbowColor(elbowAngle);
     final glowPaint = Paint()
       ..color = armColor.withValues(alpha: 0.48)
-      ..strokeWidth = 11.0
+      ..strokeWidth = 10.5 * bodyScale
       ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7.0)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 6.5 * bodyScale)
       ..strokeCap = StrokeCap.round;
 
     final armPaint = Paint()
       ..color = armColor
-      ..strokeWidth = 4.2
+      ..strokeWidth = 4.0 * bodyScale
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
@@ -143,11 +228,11 @@ class PoseHudPainter extends CustomPainter {
       final headPos = transform.map(nose!);
       canvas.drawCircle(
         headPos,
-        11.0 * transform.scale.clamp(0.45, 1.3),
+        11.0 * bodyScale,
         Paint()
           ..color = Colors.white.withValues(alpha: 0.65)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0,
+          ..strokeWidth = 2.0 * bodyScale,
       );
     }
 
@@ -160,12 +245,12 @@ class PoseHudPainter extends CustomPainter {
       final dotColor = isShootJoint ? armColor : Colors.white;
       canvas.drawCircle(
         pos,
-        isShootJoint ? 8.5 : 4.8,
+        (isShootJoint ? 8.0 : 4.5) * bodyScale,
         Paint()..color = dotColor.withValues(alpha: isShootJoint ? 0.30 : 0.22),
       );
       canvas.drawCircle(
         pos,
-        isShootJoint ? 4.4 : 2.6,
+        (isShootJoint ? 4.2 : 2.5) * bodyScale,
         Paint()..color = dotColor,
       );
     }
@@ -175,10 +260,10 @@ class PoseHudPainter extends CustomPainter {
       final sPos = transform.map(shoulder);
       final ePos = transform.map(elbow);
       final wPos = transform.map(wrist);
-      _drawAngleArc(canvas, ePos, sPos, wPos, armColor, 26);
+      _drawAngleArc(canvas, ePos, sPos, wPos, armColor, 26 * bodyScale);
       _drawPillLabel(
         canvas,
-        ePos + const Offset(14, -22),
+        ePos + Offset(12 * bodyScale, -22 * bodyScale),
         '${elbowAngle.toStringAsFixed(0)}°',
         armColor,
       );
@@ -194,10 +279,10 @@ class PoseHudPainter extends CustomPainter {
       final hPos = transform.map(hip);
       final kPos = transform.map(knee);
       final aPos = transform.map(ankle);
-      _drawAngleArc(canvas, kPos, hPos, aPos, AppColors.amber, 22);
+      _drawAngleArc(canvas, kPos, hPos, aPos, AppColors.amber, 22 * bodyScale);
       _drawPillLabel(
         canvas,
-        kPos + const Offset(12, -10),
+        kPos + Offset(10 * bodyScale, -10 * bodyScale),
         '${kneeAngle.toStringAsFixed(0)}°',
         AppColors.amber,
       );
@@ -288,14 +373,133 @@ class PoseHudPainter extends CustomPainter {
     );
   }
 
-  void _drawDashedLine(Canvas canvas, Offset start, Offset end, Color color) {
+  void _drawProGhost(
+    Canvas canvas,
+    Size size,
+    _FitTransform transform,
+    ProGhostOverlayData ghost, {
+    required double bodyScale,
+    required PoseLandmarkId shoulderId,
+    required PoseLandmarkId elbowId,
+    required PoseLandmarkId wristId,
+    required PoseLandmarkId hipId,
+    required PoseLandmarkId kneeId,
+    required PoseLandmarkId ankleId,
+  }) {
+    final gFrame = ghost.ghostFrame;
+    final segments = [
+      [shoulderId, elbowId],
+      [elbowId, wristId],
+      [shoulderId, hipId],
+      [hipId, kneeId],
+      [kneeId, ankleId],
+    ];
+
+    final glowColor = _ghostCyan.withValues(alpha: 0.28);
+    final lineColor = _ghostCyan.withValues(alpha: 0.85);
+    final glowPaint = Paint()
+      ..color = glowColor
+      ..strokeWidth = 8.5 * bodyScale
+      ..style = PaintingStyle.stroke
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 5.5 * bodyScale)
+      ..strokeCap = StrokeCap.round;
+
+    for (final pair in segments) {
+      final p1 = gFrame[pair[0]];
+      final p2 = gFrame[pair[1]];
+      if (p1 == null || p2 == null) continue;
+      final a = transform.map(p1);
+      final b = transform.map(p2);
+      canvas.drawLine(a, b, glowPaint);
+      _drawDashedLine(
+        canvas,
+        a,
+        b,
+        lineColor,
+        strokeWidth: 2.5 * bodyScale,
+        dash: 7.5 * bodyScale,
+        gap: 4.5 * bodyScale,
+      );
+    }
+
+    // Hollow cyan head ring
+    final nose = gFrame[PoseLandmarkId.nose];
+    if (nose != null) {
+      canvas.drawCircle(
+        transform.map(nose),
+        10.0 * bodyScale,
+        Paint()
+          ..color = _ghostCyan.withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8 * bodyScale,
+      );
+    }
+
+    // Hollow joint rings for clean visual separation from user's solid dots
+    final ringPaint = Paint()
+      ..color = _ghostCyan
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.9 * bodyScale;
+    for (final id in [shoulderId, elbowId, wristId, hipId, kneeId, ankleId]) {
+      final pt = gFrame[id];
+      if (pt == null) continue;
+      final isArm = id == shoulderId || id == elbowId || id == wristId;
+      canvas.drawCircle(
+        transform.map(pt),
+        (isArm ? 5.2 : 4.0) * bodyScale,
+        ringPaint,
+      );
+    }
+
+    // Bottom-left Pro Form pill with signed elbow delta
+    final targetStr = ghost.targetElbowAngle.toStringAsFixed(0);
+    final label = ghost.elbowDeltaDeg == null
+        ? 'PRO FORM $targetStr°'
+        : 'PRO FORM $targetStr° · Δ ${ghost.elbowDeltaDeg! >= 0 ? '+' : ''}${ghost.elbowDeltaDeg!.toStringAsFixed(0)}°';
+
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(
+          color: _ghostCyan,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(12, size.height - tp.height - 22, tp.width + 18, tp.height + 10),
+      const Radius.circular(99),
+    );
+    canvas.drawRRect(rect, Paint()..color = const Color(0xD90B0D10));
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = _ghostCyan.withValues(alpha: 0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+    tp.paint(canvas, Offset(21, size.height - tp.height - 17));
+  }
+
+  void _drawDashedLine(
+    Canvas canvas,
+    Offset start,
+    Offset end,
+    Color color, {
+    double strokeWidth = 1.5,
+    double dash = 6.0,
+    double gap = 5.0,
+  }) {
     final paint = Paint()
       ..color = color
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke;
+      ..strokeWidth = strokeWidth
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
 
-    const dash = 6.0;
-    const gap = 5.0;
     final dx = end.dx - start.dx;
     final dy = end.dy - start.dy;
     final dist = sqrt(dx * dx + dy * dy);
@@ -381,7 +585,10 @@ class PoseHudPainter extends CustomPainter {
         oldDelegate.showHud != showHud ||
         oldDelegate.showGrid != showGrid ||
         oldDelegate.phaseLabel != phaseLabel ||
-        oldDelegate.shootingHand != shootingHand;
+        oldDelegate.shootingHand != shootingHand ||
+        oldDelegate.showGhost != showGhost ||
+        oldDelegate.proGhost != proGhost ||
+        oldDelegate.isActiveShotWindow != isActiveShotWindow;
   }
 }
 

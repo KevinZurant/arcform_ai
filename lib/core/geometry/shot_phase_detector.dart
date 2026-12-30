@@ -5,16 +5,66 @@ import '../models/shot_metrics.dart';
 import 'geometry_math.dart';
 import 'pose_point.dart';
 
+/// Index range framing the active shooting motion while excluding pre-shot
+/// running/dribbling and post-shot walking.
+class ShotWindow {
+  final int startIndex;
+  final int endIndex;
+
+  const ShotWindow({
+    required this.startIndex,
+    required this.endIndex,
+  });
+}
+
 /// Offline full-sequence phase detector that identifies Set Point, Release,
 /// and Follow-Through across an entire video's pose frames.
 ///
-/// Unlike a real-time FSM, having the full sequence lets us pick exact local
-/// extrema (deepest elbow load prior to peak high-release extension).
+/// Uses strict temporal windows around Release so earlier running, dribbling,
+/// or trailing strides never pollute Set Point, tempo, or knee-load metrics.
 class ShotPhaseDetector {
   static const double _visibilityThreshold = 0.5;
   static const double _setMaxElbowAngle = 125.0;
   static const double _releaseMinElbowAngle = 135.0;
   static const int _oneMotionMaxTempoMs = 420;
+
+  static const int _setWindowMinBeforeReleaseMs = 80;
+  static const int _setWindowMaxBeforeReleaseMs = 950;
+  static const int _setWindowFallbackMaxMs = 1400;
+  static const int _kneeWindowBeforeSetMs = 500;
+  static const int _kneeWindowFallbackBeforeSetMs = 800;
+
+  /// Computes the active shooting window `[setPoint - preSetMs .. followThrough + postFollowThroughMs]`
+  /// mapped to valid frame indices in [frames].
+  static ShotWindow computeShotWindow(
+    List<PoseFrame> frames,
+    ShotMetrics metrics, {
+    int preSetMs = 500,
+    int postFollowThroughMs = 400,
+  }) {
+    if (frames.isEmpty) {
+      return const ShotWindow(startIndex: 0, endIndex: 0);
+    }
+
+    final maxIdx = frames.length - 1;
+    final setIdx = metrics.setPointIndex.clamp(0, maxIdx);
+    final ftIdx = metrics.followThroughIndex.clamp(setIdx, maxIdx);
+
+    final startTargetTs = frames[setIdx].timestampMs - preSetMs;
+    final endTargetTs = frames[ftIdx].timestampMs + postFollowThroughMs;
+
+    var startIdx = setIdx;
+    while (startIdx > 0 && frames[startIdx - 1].timestampMs >= startTargetTs) {
+      startIdx--;
+    }
+
+    var endIdx = ftIdx;
+    while (endIdx < maxIdx && frames[endIdx + 1].timestampMs <= endTargetTs) {
+      endIdx++;
+    }
+
+    return ShotWindow(startIndex: startIdx, endIndex: endIdx);
+  }
 
   /// Analyzes [frames] for the given [hand]. Returns `null` if no valid shot
   /// motion is detected or too few frames have visible upper-body landmarks.
@@ -88,8 +138,8 @@ class ShotPhaseDetector {
         .toList();
     if (releaseCandidates.isEmpty) return null;
 
-    // Prefer the frame combining peak elbow extension with high wrist elevation.
-    // Ignore trailing hold frames by rewarding the earliest near-peak extension.
+    // Prefer the frame combining peak elbow extension, high wrist elevation,
+    // and a real flexed loading pocket 80–950ms earlier (ignoring casual hand raises).
     _FrameSample release = releaseCandidates.first;
     var bestScore = double.negativeInfinity;
     final maxElevation =
@@ -106,9 +156,18 @@ class ShotPhaseDetector {
         extensionVelocity = (candidate.elbowAngle - prev.elbowAngle) / dt * 100.0;
       }
 
+      final hasLoadedPocket = samples.any(
+        (s) =>
+            s.index < candidate.index &&
+            s.elbowAngle < _setMaxElbowAngle &&
+            candidate.timestampMs - s.timestampMs >= _setWindowMinBeforeReleaseMs &&
+            candidate.timestampMs - s.timestampMs <= _setWindowMaxBeforeReleaseMs,
+      );
+
       final score = candidate.elbowAngle * 0.90 +
           (candidate.wristElevation / elevationNorm) * 60.0 +
-          extensionVelocity.clamp(-4.0, 8.0);
+          extensionVelocity.clamp(-4.0, 8.0) +
+          (hasLoadedPocket ? 18.0 : 0.0);
 
       if (score > bestScore + 0.5) {
         bestScore = score;
@@ -116,23 +175,36 @@ class ShotPhaseDetector {
       }
     }
 
-    // 2. Scan backward from Release to find Set Point (deepest flexed elbow < 125°).
+    // 2. Search for Set Point strictly inside the loading window before Release
+    //    so earlier running arm swings can never be mistaken for the set pocket.
     final priorSamples = samples.where((s) => s.index < release.index).toList();
     if (priorSamples.isEmpty) return null;
 
-    final setCandidates = priorSamples
+    List<_FrameSample> windowPrior(int maxMs) => priorSamples
+        .where(
+          (s) =>
+              release.timestampMs - s.timestampMs >= _setWindowMinBeforeReleaseMs &&
+              release.timestampMs - s.timestampMs <= maxMs,
+        )
+        .toList();
+
+    final primaryWindow = windowPrior(_setWindowMaxBeforeReleaseMs);
+    final fallbackWindow =
+        primaryWindow.isNotEmpty ? primaryWindow : windowPrior(_setWindowFallbackMaxMs);
+    final searchPool = fallbackWindow.isNotEmpty ? fallbackWindow : priorSamples;
+
+    final setCandidates = searchPool
         .where((s) => s.elbowAngle < _setMaxElbowAngle)
         .toList();
 
-    _FrameSample setPoint;
+    final _FrameSample setPoint;
     if (setCandidates.isNotEmpty) {
       // Favor elevated set positions (hands near/above chest-shoulder) with compact angle.
       final elevated = setCandidates.where((s) => s.wristElevation > -80).toList();
       final pool = elevated.isNotEmpty ? elevated : setCandidates;
       setPoint = pool.reduce((a, b) => a.elbowAngle <= b.elbowAngle ? a : b);
     } else {
-      // Fallback: minimum elbow angle prior to release.
-      setPoint = priorSamples.reduce((a, b) => a.elbowAngle <= b.elbowAngle ? a : b);
+      setPoint = searchPool.reduce((a, b) => a.elbowAngle <= b.elbowAngle ? a : b);
     }
 
     // 3. Find Follow-Through frame ~200–350ms after Release.
@@ -147,12 +219,29 @@ class ShotPhaseDetector {
           )
         : release;
 
-    // 4. Compute knee bend as the deepest athletic load around Gather -> Set Point.
-    final loadWindow = samples
-        .where((s) => s.index <= release.index && s.kneeAngle != null)
+    // 4. Compute knee bend strictly inside [setPoint - 500ms .. release]
+    //    so earlier running strides (70°–90°) never corrupt the shooting knee load.
+    final primaryKneeWindow = samples
+        .where(
+          (s) =>
+              s.kneeAngle != null &&
+              s.timestampMs >= setPoint.timestampMs - _kneeWindowBeforeSetMs &&
+              s.index <= release.index,
+        )
         .toList();
-    final double? kneeBendAngle = loadWindow.isNotEmpty
-        ? loadWindow.map((s) => s.kneeAngle!).reduce(min)
+    final kneeWindow = primaryKneeWindow.isNotEmpty
+        ? primaryKneeWindow
+        : samples
+            .where(
+              (s) =>
+                  s.kneeAngle != null &&
+                  s.timestampMs >=
+                      setPoint.timestampMs - _kneeWindowFallbackBeforeSetMs &&
+                  s.index <= release.index,
+            )
+            .toList();
+    final double? kneeBendAngle = kneeWindow.isNotEmpty
+        ? kneeWindow.map((s) => s.kneeAngle!).reduce(min)
         : null;
 
     // 5. Compute tempo, style, and weighted biomechanical score.

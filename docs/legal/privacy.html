@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ArcForm AI — Privacy Policy</title>
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --surface: #151921;
+      --border: #283040;
+      --primary: #ff5a1f;
+      --accent: #00f5a0;
+      --text: #f5f7fa;
+      --muted: #9aa4b2;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.65;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 20px;
+      margin-bottom: 28px;
+    }
+    .brand { color: var(--primary); font-weight: 800; letter-spacing: 0.08em; font-size: 13px; }
+    h1 { margin: 8px 0 6px; font-size: 32px; }
+    h2 { margin-top: 28px; font-size: 19px; color: var(--accent); }
+    p, li { color: var(--muted); font-size: 15px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+      margin: 18px 0;
+    }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand">ARCFORM AI</div>
+      <h1>Privacy Policy</h1>
+      <p>Effective date: December 29, 2026</p>
+    </header>
+
+    <div class="card">
+      <p><strong>Summary:</strong> ArcForm processes basketball shooting videos and pose detection <strong>on your device</strong>. We do not sell your personal data, and we only transmit up to three still keyframes and biomechanical angle metrics to our configured AI proxy when you explicitly enable Cloud AI Coach.</p>
+    </div>
+
+    <h2>1. Information Processed</h2>
+    <ul>
+      <li><strong>Videos &amp; Photos:</strong> Clips you import from your library or record inside ArcForm are analyzed locally on your device. Full video files are not uploaded to ArcForm servers.</li>
+      <li><strong>Pose &amp; Biomechanical Metrics:</strong> Joint coordinates, elbow/knee angles, tempo, and history scores are stored locally in your device's app database (SQLite / SharedPreferences).</li>
+      <li><strong>Cloud AI Coach (Optional):</strong> When Cloud AI is enabled, up to three extracted keyframe images (Set Point, Release, Follow-Through) and numeric biomechanical JSON are sent over HTTPS through the configured Supabase Edge Function to generate coaching feedback.</li>
+      <li><strong>Purchases &amp; Subscriptions:</strong> Subscription billing is handled directly by Apple App Store or Google Play (and RevenueCat when enabled). ArcForm never receives or stores your payment card information.</li>
+    </ul>
+
+    <h2>2. Data Retention &amp; Deletion</h2>
+    <p>You can delete any individual breakdown from the Analysis screen, or permanently erase all saved breakdowns and preferences on your device at any time via <strong>Settings &rarr; Clear All Local Data</strong>.</p>
+
+    <h2>3. Children's Privacy</h2>
+    <p>ArcForm is intended for general athletic training. We do not knowingly collect personal contact information from children under 13.</p>
+
+    <h2>4. Third-Party Services</h2>
+    <ul>
+      <li>Google ML Kit Pose Detection (on-device inference)</li>
+      <li>Supabase Edge Functions &amp; configured AI model provider (only when Cloud AI is enabled)</li>
+      <li>Apple App Store / Google Play (in-app subscriptions)</li>
+    </ul>
+
+    <h2>5. Contact</h2>
+    <p>For privacy questions or deletion requests, contact: <a href="mailto:support@arcform.app">support@arcform.app</a></p>
+  </main>
+</body>
+</html>

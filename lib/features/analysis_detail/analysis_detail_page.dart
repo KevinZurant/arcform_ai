@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -8,11 +9,17 @@ import 'package:video_player/video_player.dart';
 
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
+import '../../core/geometry/pose_point.dart';
+import '../../core/geometry/pose_sequence_smoother.dart';
+import '../../core/geometry/pro_ghost_generator.dart';
+import '../../core/geometry/shot_phase_detector.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/analysis_repository.dart';
+import '../../core/services/monetization_service.dart';
 import '../home/home_viewmodel.dart';
 import '../playback_hud/pose_hud_painter.dart';
 import '../share_export/share_card_sheet.dart';
+import '../share_export/video_export_sheet.dart';
 
 class AnalysisDetailPage extends StatefulWidget {
   final String analysisId;
@@ -29,10 +36,16 @@ class AnalysisDetailPage extends StatefulWidget {
 class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     with SingleTickerProviderStateMixin {
   ShotAnalysis? _analysis;
+  List<PoseFrame> _smoothedFrames = const [];
+  ShooterProportions? _proportions;
+  ShotWindow _shotWindow = const ShotWindow(startIndex: 0, endIndex: 0);
+  bool _loopShotOnly = false;
   bool _loading = true;
   int _frameIndex = 0;
   double _speed = 0.5;
   bool _showHud = true;
+  bool _showGhost = false;
+  int _facingSign = 1;
   bool _isPlaying = false;
 
   VideoPlayerController? _videoController;
@@ -64,7 +77,26 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     }
 
     _analysis = shot;
-    _frameIndex = shot.metrics.releaseIndex.clamp(0, shot.frames.length - 1);
+    _smoothedFrames = PoseSequenceSmoother.fillShortGaps(shot.frames);
+    _shotWindow = ShotPhaseDetector.computeShotWindow(
+      _smoothedFrames,
+      shot.metrics,
+    );
+    _loopShotOnly = _shotWindow.startIndex > 2 ||
+        _shotWindow.endIndex < _smoothedFrames.length - 3;
+    _proportions = ProGhostGenerator.measureSequence(
+      _smoothedFrames,
+      shot.shootingHand,
+    );
+    _frameIndex = shot.metrics.releaseIndex.clamp(
+      0,
+      _smoothedFrames.isEmpty ? 0 : _smoothedFrames.length - 1,
+    );
+    _facingSign = ProGhostGenerator.detectFacingSign(
+      _smoothedFrames,
+      shot.metrics.releaseIndex,
+      shot.shootingHand,
+    );
 
     final videoPath = shot.videoPath;
     if (!kIsWeb && !shot.isDemo && videoPath != null && File(videoPath).existsSync()) {
@@ -118,9 +150,19 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
 
   void _onVideoTick() {
     final controller = _videoController;
-    final frames = _analysis?.frames;
+    final frames = _smoothedFrames.isNotEmpty ? _smoothedFrames : _analysis?.frames;
     if (controller == null || frames == null || frames.isEmpty) return;
     final posMs = controller.value.position.inMilliseconds;
+
+    if (_loopShotOnly && controller.value.isPlaying) {
+      final startMs = frames[_shotWindow.startIndex].timestampMs;
+      final endMs = frames[_shotWindow.endIndex].timestampMs;
+      if (posMs > endMs + 40) {
+        controller.seekTo(Duration(milliseconds: startMs));
+        return;
+      }
+    }
+
     var closestIdx = 0;
     var minDiff = (frames.first.timestampMs - posMs).abs();
     for (var i = 1; i < frames.length; i++) {
@@ -139,12 +181,22 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
   }
 
   void _togglePlay() {
+    final frames = _smoothedFrames.isNotEmpty ? _smoothedFrames : _analysis?.frames;
     final video = _videoController;
     if (video != null) {
       if (video.value.isPlaying) {
         video.pause();
         setState(() => _isPlaying = false);
       } else {
+        if (_loopShotOnly && frames != null && frames.isNotEmpty) {
+          final inWindow = _frameIndex >= _shotWindow.startIndex &&
+              _frameIndex <= _shotWindow.endIndex;
+          if (!inWindow) {
+            final startMs = frames[_shotWindow.startIndex].timestampMs;
+            video.seekTo(Duration(milliseconds: startMs));
+            _frameIndex = _shotWindow.startIndex;
+          }
+        }
         video.setPlaybackSpeed(_speed);
         video.play();
         setState(() => _isPlaying = true);
@@ -202,7 +254,16 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     }
   }
 
+  bool _isInShotWindow(int index) =>
+      index >= _shotWindow.startIndex && index <= _shotWindow.endIndex;
+
   String _phaseLabel(AppLocalizations l10n, ShotAnalysis shot) {
+    if (_frameIndex < _shotWindow.startIndex) {
+      return l10n.phasePreShot;
+    }
+    if (_frameIndex > _shotWindow.endIndex) {
+      return l10n.phasePostShot;
+    }
     if ((_frameIndex - shot.metrics.setPointIndex).abs() <= 1) {
       return l10n.phaseSetPoint;
     }
@@ -212,10 +273,13 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     if ((_frameIndex - shot.metrics.followThroughIndex).abs() <= 1) {
       return l10n.phaseFollowThrough;
     }
-    return l10n.phaseLive;
+    return l10n.phaseShotMotion;
   }
 
   Color _phaseColor(ShotAnalysis shot) {
+    if (!_isInShotWindow(_frameIndex)) {
+      return AppColors.textMuted;
+    }
     if ((_frameIndex - shot.metrics.setPointIndex).abs() <= 1) {
       return AppColors.primary;
     }
@@ -281,9 +345,25 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     );
   }
 
+  void _openVideoExportSheet(ShotAnalysis shot) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => VideoExportSheet(
+        analysis: shot,
+        initialIncludeGhost: _showGhost,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final monetization = context.watch<MonetizationService>();
 
     if (_loading) {
       return const Scaffold(
@@ -310,6 +390,8 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
         ),
       );
     }
+
+    final isLocked = !shot.isDemo && !monetization.isPro;
 
     return Scaffold(
       appBar: AppBar(
@@ -347,14 +429,18 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
             accent: AppColors.accent,
           ),
           const SizedBox(height: 12),
-          _buildListCard(
-            title: l10n.fixesTitle,
-            items: shot.report.improvements,
-            icon: Icons.trending_up_rounded,
-            accent: AppColors.primary,
-          ),
-          const SizedBox(height: 12),
-          _buildDrillsCard(l10n, shot),
+          if (isLocked)
+            _buildLockedCoachingTeaser(l10n, shot)
+          else ...[
+            _buildListCard(
+              title: l10n.fixesTitle,
+              items: shot.report.improvements,
+              icon: Icons.trending_up_rounded,
+              accent: AppColors.primary,
+            ),
+            const SizedBox(height: 12),
+            _buildDrillsCard(l10n, shot),
+          ],
           const SizedBox(height: 16),
           _buildResultToggle(l10n, shot),
           const SizedBox(height: 12),
@@ -367,12 +453,112 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
             ),
           ),
           const SizedBox(height: 20),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: () => _openShareSheet(shot),
-              icon: const Icon(Icons.auto_awesome_rounded),
-              label: Text(l10n.shareCard),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: ElevatedButton.icon(
+                  onPressed: () => _openVideoExportSheet(shot),
+                  icon: const Icon(Icons.movie_creation_rounded, size: 18),
+                  label: Text(l10n.exportSlowMoVideo),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: OutlinedButton.icon(
+                  onPressed: () => _openShareSheet(shot),
+                  icon: const Icon(Icons.image_outlined, size: 18),
+                  label: Text(l10n.posterCardButton),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLockedCoachingTeaser(AppLocalizations l10n, ShotAnalysis shot) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Stack(
+        children: [
+          ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 5.5, sigmaY: 5.5),
+            child: IgnorePointer(
+              child: Column(
+                children: [
+                  _buildListCard(
+                    title: l10n.fixesTitle,
+                    items: shot.report.improvements,
+                    icon: Icons.trending_up_rounded,
+                    accent: AppColors.primary,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDrillsCard(l10n, shot),
+                ],
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: AppColors.background.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.55),
+                  width: 1.4,
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.primary.withValues(alpha: 0.18),
+                      border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.lock_rounded,
+                      color: AppColors.primary,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    l10n.lockedFixesTitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    l10n.lockedFixesBody,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ElevatedButton.icon(
+                    onPressed: () => context.push('/paywall'),
+                    icon: const Icon(Icons.workspace_premium_rounded, size: 18),
+                    label: Text(l10n.unlockWithTrial),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -381,11 +567,23 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
   }
 
   Widget _buildHudStage(AppLocalizations l10n, ShotAnalysis shot) {
-    final currentFrame = shot.frames.isNotEmpty
-        ? shot.frames[_frameIndex.clamp(0, shot.frames.length - 1)]
+    final frames = _smoothedFrames.isNotEmpty ? _smoothedFrames : shot.frames;
+    final currentFrame = frames.isNotEmpty
+        ? frames[_frameIndex.clamp(0, frames.length - 1)]
         : null;
     final hasVideo = _videoController != null &&
         _videoController!.value.isInitialized;
+    final inShotWindow = _isInShotWindow(_frameIndex);
+    final ghost = (currentFrame != null && _showGhost && inShotWindow)
+        ? ProGhostGenerator.buildForFrame(
+            userFrame: currentFrame,
+            frameIndex: _frameIndex,
+            metrics: shot.metrics,
+            hand: shot.shootingHand,
+            facingSign: _facingSign,
+            proportions: _proportions,
+          )
+        : null;
 
     return AspectRatio(
       aspectRatio: 9 / 12,
@@ -418,35 +616,76 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                     showGrid: !hasVideo,
                     phaseLabel: _phaseLabel(l10n, shot),
                     phaseColor: _phaseColor(shot),
+                    proGhost: ghost,
+                    showGhost: _showGhost && inShotWindow && ghost != null,
+                    isActiveShotWindow: inShotWindow,
                   ),
                 ),
               Positioned(
                 top: 12,
                 right: 12,
-                child: GestureDetector(
-                  onTap: () => setState(() => _showHud = !_showHud),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(99),
-                      border: Border.all(
-                        color: _showHud ? AppColors.accent : AppColors.border,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GestureDetector(
+                      onTap: () => setState(() => _showGhost = !_showGhost),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: _showGhost
+                                ? const Color(0xFF38BDF8)
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          _showGhost ? l10n.ghostOn : l10n.ghostOff,
+                          style: TextStyle(
+                            color: _showGhost
+                                ? const Color(0xFF38BDF8)
+                                : AppColors.textSecondary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
                       ),
                     ),
-                    child: Text(
-                      _showHud ? l10n.hudOn : l10n.hudOff,
-                      style: TextStyle(
-                        color: _showHud
-                            ? AppColors.accent
-                            : AppColors.textSecondary,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: () => setState(() => _showHud = !_showHud),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color:
+                                _showHud ? AppColors.accent : AppColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          _showHud ? l10n.hudOn : l10n.hudOff,
+                          style: TextStyle(
+                            color: _showHud
+                                ? AppColors.accent
+                                : AppColors.textSecondary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
               if (currentFrame != null)
@@ -479,7 +718,19 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
   }
 
   Widget _buildPlaybackControls(AppLocalizations l10n, ShotAnalysis shot) {
-    final maxIdx = shot.frames.isEmpty ? 0 : shot.frames.length - 1;
+    final frames = _smoothedFrames.isNotEmpty ? _smoothedFrames : shot.frames;
+    final maxIdx = frames.isEmpty ? 0 : frames.length - 1;
+    final hasPadding =
+        _shotWindow.startIndex > 2 || _shotWindow.endIndex < frames.length - 3;
+    final winStartSec = frames.isEmpty
+        ? '0.0'
+        : (frames[_shotWindow.startIndex.clamp(0, maxIdx)].timestampMs / 1000)
+            .toStringAsFixed(1);
+    final winEndSec = frames.isEmpty
+        ? '0.0'
+        : (frames[_shotWindow.endIndex.clamp(0, maxIdx)].timestampMs / 1000)
+            .toStringAsFixed(1);
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -489,6 +740,31 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       ),
       child: Column(
         children: [
+          if (hasPadding) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '${l10n.shotWindowLabel} ${winStartSec}s – ${winEndSec}s',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                _MiniChip(
+                  label: _loopShotOnly
+                      ? l10n.loopShotOnly
+                      : l10n.fullClipLabel,
+                  active: _loopShotOnly,
+                  accent: AppColors.accent,
+                  onTap: () =>
+                      setState(() => _loopShotOnly = !_loopShotOnly),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+          ],
           if (maxIdx > 0)
             Slider(
               value: _frameIndex.toDouble().clamp(0, maxIdx.toDouble()),

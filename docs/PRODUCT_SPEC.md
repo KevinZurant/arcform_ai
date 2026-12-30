@@ -19,7 +19,7 @@
 4. **Slow-Mo HUD Playback** → `0.25x / 0.5x / 1.0x` playback, manual frame scrubber, `SET / REL / FT` quick jumps, glowing shooting-arm skeleton, elbow & knee protractor arcs, and vertical torso reference line.
 5. **AI Coach Diagnostic Report**:
    - Uses `LocalRuleBasedCoachService` offline by default (deterministic biomechanics rules in `en` and `zh`).
-   - Switches cleanly to `CloudGeminiCoachService` (Supabase Edge Function → Gemini 2.5 Flash) when a Supabase project URL is configured.
+   - Switches cleanly to `CloudGeminiCoachService` (Supabase Edge Function → Gemini 3 Flash / Qwen-VL / DeepSeek) when a Supabase project URL is configured.
 6. **Shareable Diagnostic Poster Card** → NBA-style `RepaintBoundary` card showing release skeleton HUD, score ring, 4 key metrics, AI headline, and subtle `Analyzed with ArcForm AI` branding. Save to Photos or share via native Share Sheet.
 7. **History & Consistency Tracking** → Persisted locally via `sqflite` (`arcform.db`), showing form score trends (`fl_chart`) and Gaussian consistency score against recent shots.
 
