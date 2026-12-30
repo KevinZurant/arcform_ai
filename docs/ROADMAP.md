@@ -39,17 +39,17 @@ Matches [`.github/workflows/ci.yml`](../.github/workflows/ci.yml):
 ### M1 — Pro Archetype Matcher & Hero Match Card
 Turn abstract joint angles into an immediately shareable identity hook (e.g., *"86% Textbook Catch & Shoot · 1-Motion High Arc"*).
 
-- [ ] Define 6 copyright-safe shooting-style biomechanical templates (no trademarked player names in UI/store metadata):
+- [x] Define 6 copyright-safe shooting-style biomechanical templates (no trademarked player names in UI/store metadata):
   - *Quick-Release Sniper* (ultra-fast 1-motion)
   - *Textbook Catch & Shoot* (balanced 1-motion)
   - *High-Apex Classic* (elevated 2-motion)
   - *Elevated Release* (high release point over contests)
   - *Fluid Mid-Range* (smooth balanced rhythm)
   - *Deep-Range 1-Motion* (long-range leg-to-wrist transfer)
-- [ ] Pure-Dart multi-dimensional matcher scoring Set Elbow, Release Elbow, Knee Load, Torso Lean, **Release Height Ratio** (wrist relative to head/crown), and **Release Tempo** (Set → Release duration), returning Top 1 match %, style tag, ranked alternates, and the #1 fix to reach 90%+.
-- [ ] Upgrade Analysis Detail first fold into a **Hero Match Card** + 4-dimension comparison bars + prominent export CTA, with interactive Ghost switching across all 6 archetypes.
-- [ ] Pass matched archetype and key delta into the Cloud AI prompt (`supabase/functions/analyze-shot/index.ts`) for sharper coaching context.
-- [ ] Unit tests covering archetype scoring, determinism, and edge cases.
+- [x] Pure-Dart multi-dimensional matcher scoring Set Elbow, Release Elbow, Knee Load, Torso Lean, **Release Height Ratio** (wrist relative to head/crown), and **Release Tempo** (Set → Release duration), returning Top 1 match %, style tag, ranked alternates, and the #1 fix to reach 90%+.
+- [x] Upgrade Analysis Detail first fold into a **Hero Match Card** + 4-dimension comparison bars + prominent export CTA, with interactive Ghost switching across all 6 archetypes.
+- [x] Pass matched archetype and key delta into the Cloud AI prompt (`supabase/functions/analyze-shot/index.ts`) for sharper coaching context.
+- [x] Unit tests covering archetype scoring, determinism, and edge cases.
 
 ### M2 — Ball Release Tracking & Glowing Broadcast Arc
 Add the visual "wow" moment missing from skeleton-only analysis: an ESPN-style glowing parabola leaving the fingertips with launch telemetry.

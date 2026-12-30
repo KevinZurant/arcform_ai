@@ -36,8 +36,6 @@ class PoseHudPainter extends CustomPainter {
     this.isActiveShotWindow = true,
   });
 
-  static const Color _ghostCyan = Color(0xFF38BDF8);
-
   static const _torsoLegConnections = [
     [PoseLandmarkId.leftShoulder, PoseLandmarkId.rightShoulder],
     [PoseLandmarkId.leftHip, PoseLandmarkId.rightHip],
@@ -395,8 +393,9 @@ class PoseHudPainter extends CustomPainter {
       [kneeId, ankleId],
     ];
 
-    final glowColor = _ghostCyan.withValues(alpha: 0.28);
-    final lineColor = _ghostCyan.withValues(alpha: 0.85);
+    final ghostColor = Color(ghost.accentColorHex ?? 0xFF38BDF8);
+    final glowColor = ghostColor.withValues(alpha: 0.28);
+    final lineColor = ghostColor.withValues(alpha: 0.85);
     final glowPaint = Paint()
       ..color = glowColor
       ..strokeWidth = 8.5 * bodyScale
@@ -422,14 +421,14 @@ class PoseHudPainter extends CustomPainter {
       );
     }
 
-    // Hollow cyan head ring
+    // Hollow head ring
     final nose = gFrame[PoseLandmarkId.nose];
     if (nose != null) {
       canvas.drawCircle(
         transform.map(nose),
         10.0 * bodyScale,
         Paint()
-          ..color = _ghostCyan.withValues(alpha: 0.55)
+          ..color = ghostColor.withValues(alpha: 0.55)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.8 * bodyScale,
       );
@@ -437,7 +436,7 @@ class PoseHudPainter extends CustomPainter {
 
     // Hollow joint rings for clean visual separation from user's solid dots
     final ringPaint = Paint()
-      ..color = _ghostCyan
+      ..color = ghostColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.9 * bodyScale;
     for (final id in [shoulderId, elbowId, wristId, hipId, kneeId, ankleId]) {
@@ -451,17 +450,18 @@ class PoseHudPainter extends CustomPainter {
       );
     }
 
-    // Bottom-left Pro Form pill with signed elbow delta
+    // Bottom-left Pro Form / Archetype pill with signed elbow delta
     final targetStr = ghost.targetElbowAngle.toStringAsFixed(0);
+    final prefix = ghost.archetypeLabel ?? 'PRO FORM';
     final label = ghost.elbowDeltaDeg == null
-        ? 'PRO FORM $targetStr°'
-        : 'PRO FORM $targetStr° · Δ ${ghost.elbowDeltaDeg! >= 0 ? '+' : ''}${ghost.elbowDeltaDeg!.toStringAsFixed(0)}°';
+        ? '$prefix $targetStr°'
+        : '$prefix $targetStr° · Δ ${ghost.elbowDeltaDeg! >= 0 ? '+' : ''}${ghost.elbowDeltaDeg!.toStringAsFixed(0)}°';
 
     final tp = TextPainter(
       text: TextSpan(
         text: label,
-        style: const TextStyle(
-          color: _ghostCyan,
+        style: TextStyle(
+          color: ghostColor,
           fontSize: 10.5,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.6,
@@ -478,7 +478,7 @@ class PoseHudPainter extends CustomPainter {
     canvas.drawRRect(
       rect,
       Paint()
-        ..color = _ghostCyan.withValues(alpha: 0.65)
+        ..color = ghostColor.withValues(alpha: 0.65)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1,
     );

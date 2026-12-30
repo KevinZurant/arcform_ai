@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
+import '../../core/geometry/pro_archetype_matcher.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/highlight_video_exporter.dart';
 import '../../core/services/monetization_service.dart';
@@ -17,11 +18,15 @@ import 'share_card_sheet.dart';
 class VideoExportSheet extends StatefulWidget {
   final ShotAnalysis analysis;
   final bool initialIncludeGhost;
+  final ProShootingArchetype? archetype;
+  final int? matchPercent;
 
   const VideoExportSheet({
     super.key,
     required this.analysis,
     this.initialIncludeGhost = true,
+    this.archetype,
+    this.matchPercent,
   });
 
   @override
@@ -66,6 +71,8 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
         releaseLabel: l10n.phaseRelease,
         followThroughLabel: l10n.phaseFollowThrough,
         liveLabel: l10n.phaseLive,
+        archetype: widget.archetype,
+        matchPercent: widget.matchPercent,
         onProgress: (value, stage) {
           if (!mounted) return;
           setState(() {

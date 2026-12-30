@@ -25,6 +25,7 @@ interface ShotMetricsPayload {
   kneeBendAngle?: number | null;
   torsoLeanAngle?: number | null;
   releaseTempoMs: number;
+  releaseHeightRatio?: number | null;
   formScore: number;
   shotStyle: 'oneMotion' | 'twoMotion' | 'unknown';
 }
@@ -34,6 +35,7 @@ interface RequestPayload {
   hand?: 'right' | 'left';
   languageCode?: string;
   keyframesBase64?: string[];
+  archetypeMatch?: Record<string, unknown>;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -112,9 +114,13 @@ If keyframes are attached (order: Set Point, Release, Follow-Through), inspect a
 - guide-hand thumb flick or early separation,
 - shooting elbow stacking and wrist snap/gooseneck follow-through,
 - release arc height / launch pocket clarity,
-- lower-body balance and landing control.`;
+- lower-body balance and landing control.
+If archetypeMatch is provided, naturally reference the closest shooting archetype style (without naming trademarked players) and explain how fixing the top unlock tip moves their shot closer to that blueprint.`;
 
-  const metricsPrompt = `Measured biomechanics JSON:\n${JSON.stringify(payload.metrics, null, 2)}`;
+  const archetypeSection = payload.archetypeMatch
+    ? `\n\nMatched shooting archetype JSON:\n${JSON.stringify(payload.archetypeMatch, null, 2)}`
+    : '';
+  const metricsPrompt = `Measured biomechanics JSON:\n${JSON.stringify(payload.metrics, null, 2)}${archetypeSection}`;
 
   const userContent =
     supportsVision && keyframes.length > 0

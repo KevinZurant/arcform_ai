@@ -12,6 +12,7 @@ import '../../app/theme.dart';
 import '../../features/playback_hud/pose_hud_painter.dart';
 import '../geometry/pose_point.dart';
 import '../geometry/pose_sequence_smoother.dart';
+import '../geometry/pro_archetype_matcher.dart';
 import '../geometry/pro_ghost_generator.dart';
 import '../geometry/shot_phase_detector.dart';
 import '../models/shot_analysis.dart';
@@ -41,6 +42,8 @@ class HighlightVideoExporter {
     required String releaseLabel,
     required String followThroughLabel,
     required String liveLabel,
+    ProShootingArchetype? archetype,
+    int? matchPercent,
     void Function(double progress, String stage)? onProgress,
   }) async {
     if (kIsWeb) {
@@ -142,6 +145,7 @@ class HighlightVideoExporter {
                 hand: analysis.shootingHand,
                 facingSign: facingSign,
                 proportions: proportions,
+                archetype: archetype,
               )
             : null;
 
@@ -156,6 +160,8 @@ class HighlightVideoExporter {
             proGhost: ghost,
             includeGhost: includeGhost,
             includeWatermark: includeWatermark,
+            archetype: archetype,
+            matchPercent: matchPercent,
           );
           final outPng = File(
             '${runDir.path}/hud_${i.toString().padLeft(4, '0')}.png',
@@ -242,6 +248,8 @@ class HighlightVideoExporter {
     required ProGhostOverlayData? proGhost,
     required bool includeGhost,
     required bool includeWatermark,
+    ProShootingArchetype? archetype,
+    int? matchPercent,
   }) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder, Offset.zero & canvasSize);
@@ -289,7 +297,7 @@ class HighlightVideoExporter {
     painter.paint(canvas, stageRect.size);
     canvas.restore();
 
-    // 3. Broadcast top bar: brand mark + score pill
+    // 3. Broadcast top bar: brand mark + archetype match pill + score pill
     _drawText(
       canvas,
       'ARCFORM AI',
@@ -301,6 +309,18 @@ class HighlightVideoExporter {
         letterSpacing: 1.4,
       ),
     );
+
+    if (archetype != null && matchPercent != null) {
+      final archColor = Color(archetype.accentColorHex);
+      _drawBadgeLeft(
+        canvas,
+        leftEdge: 146,
+        top: 22,
+        text: '$matchPercent% · ${archetype.shortLabelEn}',
+        accent: archColor,
+        fontSize: 11.5,
+      );
+    }
 
     final score = analysis.report.overallScore;
     final scoreColor = score >= 85
@@ -432,6 +452,42 @@ class HighlightVideoExporter {
         ..strokeWidth = 1.2,
     );
     tp.paint(canvas, Offset(rightEdge - tp.width - 12, top + 6));
+  }
+
+  void _drawBadgeLeft(
+    Canvas canvas, {
+    required double leftEdge,
+    required double top,
+    required String text,
+    required Color accent,
+    required double fontSize,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: accent,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(leftEdge, top, tp.width + 18, tp.height + 10),
+      const Radius.circular(99),
+    );
+    canvas.drawRRect(rect, Paint()..color = accent.withValues(alpha: 0.14));
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = accent.withValues(alpha: 0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+    tp.paint(canvas, Offset(leftEdge + 9, top + 5));
   }
 
   void _drawMetricColumn(

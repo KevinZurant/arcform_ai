@@ -244,7 +244,59 @@ class ShotPhaseDetector {
         ? kneeWindow.map((s) => s.kneeAngle!).reduce(min)
         : null;
 
-    // 5. Compute tempo, style, and weighted biomechanical score.
+    // 5. Compute release height ratio normalized by torso length for archetype matching.
+    double? releaseHeightRatio;
+    final relFrame = frames[release.index];
+    final relShoulder = relFrame[shoulderId];
+    final relWrist = relFrame[wristId];
+    final relHip = relFrame[hipId];
+    double? torsoLen;
+    if (GeometryMath.isVisible(relShoulder, threshold: _visibilityThreshold) &&
+        GeometryMath.isVisible(relHip, threshold: _visibilityThreshold)) {
+      final dx = relShoulder!.x - relHip!.x;
+      final dy = relShoulder.y - relHip.y;
+      final d = sqrt(dx * dx + dy * dy);
+      if (d >= 6.0) torsoLen = d;
+    }
+    if (torsoLen == null) {
+      final torsos = <double>[];
+      final oppShoulderId =
+          isRight ? PoseLandmarkId.leftShoulder : PoseLandmarkId.rightShoulder;
+      final oppHipId = isRight ? PoseLandmarkId.leftHip : PoseLandmarkId.rightHip;
+      for (final f in frames) {
+        final s = f[shoulderId];
+        final h = f[hipId];
+        if (GeometryMath.isVisible(s, threshold: _visibilityThreshold) &&
+            GeometryMath.isVisible(h, threshold: _visibilityThreshold)) {
+          final d = sqrt(pow(s!.x - h!.x, 2) + pow(s.y - h.y, 2));
+          if (d >= 6.0) torsos.add(d);
+        } else {
+          final os = f[oppShoulderId];
+          final oh = f[oppHipId];
+          if (GeometryMath.isVisible(os, threshold: _visibilityThreshold) &&
+              GeometryMath.isVisible(oh, threshold: _visibilityThreshold)) {
+            final d = sqrt(pow(os!.x - oh!.x, 2) + pow(os.y - oh.y, 2));
+            if (d >= 6.0) torsos.add(d);
+          }
+        }
+      }
+      if (torsos.isNotEmpty) {
+        torsos.sort();
+        final mid = torsos.length ~/ 2;
+        torsoLen = torsos.length.isOdd
+            ? torsos[mid]
+            : (torsos[mid - 1] + torsos[mid]) / 2.0;
+      }
+    }
+    if (torsoLen != null &&
+        torsoLen > 0 &&
+        GeometryMath.isVisible(relShoulder, threshold: _visibilityThreshold) &&
+        GeometryMath.isVisible(relWrist, threshold: _visibilityThreshold)) {
+      releaseHeightRatio =
+          ((relShoulder!.y - relWrist!.y) / torsoLen).clamp(0.2, 1.5);
+    }
+
+    // 6. Compute tempo, style, and weighted biomechanical score.
     final releaseTempoMs = max(0, release.timestampMs - setPoint.timestampMs);
     final shotStyle = releaseTempoMs == 0
         ? ShotStyle.unknown
@@ -268,6 +320,7 @@ class ShotPhaseDetector {
       kneeBendAngle: kneeBendAngle,
       torsoLeanAngle: release.torsoLean,
       releaseTempoMs: releaseTempoMs,
+      releaseHeightRatio: releaseHeightRatio,
       formScore: formScore,
       shotStyle: shotStyle,
     );

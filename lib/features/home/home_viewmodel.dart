@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/geometry/consistency_calculator.dart';
+import '../../core/geometry/pro_archetype_matcher.dart';
 import '../../core/models/shooting_hand.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/ai_coach_service.dart';
@@ -87,11 +88,17 @@ class HomeViewModel extends ChangeNotifier {
     );
 
     onProgress?.call(0.9, 'reporting');
+    final archetypeMatch = ProArchetypeMatcher.match(
+      metrics: result.metrics,
+      frames: result.frames,
+      hand: hand,
+    );
     final report = await coachService.generateReport(
       metrics: result.metrics,
       hand: hand,
       languageCode: languageCode,
       keyframeImagePaths: result.keyframeImagePaths,
+      archetypeMatch: archetypeMatch.toPromptJson(),
     );
 
     final priorAngles = _analyses

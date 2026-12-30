@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
+import '../../core/geometry/pro_archetype_matcher.dart';
 import '../../core/models/shot_analysis.dart';
 import '../playback_hud/pose_hud_painter.dart';
 
@@ -17,10 +18,12 @@ import '../playback_hud/pose_hud_painter.dart';
 /// rendered inside a [RepaintBoundary] for one-tap gallery save & social share.
 class ShareCardSheet extends StatefulWidget {
   final ShotAnalysis analysis;
+  final ArchetypeMatchResult? archetypeMatch;
 
   const ShareCardSheet({
     super.key,
     required this.analysis,
+    this.archetypeMatch,
   });
 
   @override
@@ -144,6 +147,13 @@ class _ShareCardSheetState extends State<ShareCardSheet> {
     final scoreColor = score >= 85
         ? AppColors.accent
         : (score >= 70 ? AppColors.amber : AppColors.danger);
+    final match = widget.archetypeMatch ??
+        ProArchetypeMatcher.match(
+          metrics: shot.metrics,
+          frames: shot.frames,
+          hand: shot.shootingHand,
+        ).topMatch;
+    final matchColor = Color(match.archetype.accentColorHex);
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -250,6 +260,29 @@ class _ShareCardSheetState extends State<ShareCardSheet> {
                         ),
                       ),
                     const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: matchColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: matchColor.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      child: Text(
+                        '${match.similarityPercent}% ${l10n.matchPercentLabel} · ${match.archetype.name(l10n.isZh)}',
+                        style: TextStyle(
+                          color: matchColor,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Text(
                       shot.report.headline,
                       style: const TextStyle(

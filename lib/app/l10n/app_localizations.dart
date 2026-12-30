@@ -155,6 +155,33 @@ class AppLocalizations {
   String get metricReleaseExt => _t('Release Ext.', '出手伸展');
   String get metricKneeLoad => _t('Knee Load', '屈膝蓄力');
   String get metricTorsoLean => _t('Torso Lean', '躯干倾角');
+  String get proStyleMatchBadge => _t('PRO STYLE MATCH', '职业球风匹配');
+  String get matchPercentLabel => _t('MATCH', '匹配度');
+  String unlockToReach(int percent) => _t(
+        'Unlock $percent%+',
+        '冲击 $percent%+',
+      );
+  String get switchGhostTitle => _t(
+        'COMPARE ARCHETYPE GHOST',
+        '切换投篮模版虚影对比',
+      );
+  String get proUnlockGhostsHint => _t(
+        'PRO unlocks all 6',
+        'Pro 解锁全部 6 套',
+      );
+  String get exportHighlightCta => _t(
+        'Export Broadcast Reel',
+        '一键生成高光大片',
+      );
+  String get archetypeDisclaimer => _t(
+        'Biomechanical style blueprints inspired by modern shooting mechanics — not affiliated with any league or player.',
+        '基于现代投篮生物力学构建的原创风格模版，与任何联盟或球员无商业关联。',
+      );
+  String get axisSetPocket => _t('Set Pocket', '举球口袋');
+  String get axisRelease => _t('Release', '出手伸展');
+  String get axisKneeDrive => _t('Knee Drive', '屈膝蓄力');
+  String get axisTempo => _t('Tempo', '出手节奏');
+  String get tempoFastUnit => _t('ms', 'ms');
   String get targetLabel => _t('Ideal', '标准');
   String get notVisible => _t('N/A', '未入镜');
   String get strengthsTitle => _t('STRENGTHS', '动作亮点');
