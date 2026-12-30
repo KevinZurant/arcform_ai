@@ -150,7 +150,7 @@ class BallBlobDetector {
     final maxY = roiMaxY.ceil().clamp(minY, height - 1);
     if (maxX - minX < 4 || maxY - minY < 4) return null;
 
-    const cellSize = 4;
+    const cellSize = 3;
     final gridW = (width / cellSize).ceil();
     final gridH = (height / cellSize).ceil();
     final cellEnergy = Float32List(gridW * gridH);
@@ -168,21 +168,38 @@ class BallBlobDetector {
         final g = currRgba[idx + 1];
         final b = currRgba[idx + 2];
 
-        final dr = (r - prevRgba[idx]).abs();
-        final dg = (g - prevRgba[idx + 1]).abs();
-        final db = (b - prevRgba[idx + 2]).abs();
-        final motion = (dr + dg + db) / 3.0;
-        if (motion < 14.0) continue;
+        final pr = prevRgba[idx];
+        final pg = prevRgba[idx + 1];
+        final pb = prevRgba[idx + 2];
 
-        final isWarm = r > 90 && r > b + 24 && r > g + 8 && g > b + 6;
-        final orangeScore = isWarm
+        final dr = (r - pr).abs();
+        final dg = (g - pg).abs();
+        final db = (b - pb).abs();
+        final motion = (dr + dg + db) / 3.0;
+        if (motion < 12.0) continue;
+
+        final prevLuma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+        final currLuma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+        // Indoor bright orange OR outdoor shadowed/backlit warm brown ball.
+        final isBrightOrange = r > 90 && r > b + 24 && r > g + 8 && g > b + 6;
+        final isWarmBrown = r > 52 && r >= b + 12 && r >= g + 4;
+        final orangeScore = isBrightOrange
             ? (((r - b) / max(1, r)) * ((r - g + 20) / 90.0)).clamp(0.0, 1.0)
-            : 0.0;
+            : (isWarmBrown
+                ? (((r - b) / max(1, r)) * 0.72).clamp(0.0, 0.72)
+                : 0.0);
+
+        // Dark compact silhouette crossing a bright sky background.
+        final isDarkAgainstSky =
+            prevLuma > 120.0 && pb >= pr - 15 && (prevLuma - currLuma) > 28.0;
 
         final double weight;
-        if (orangeScore >= 0.22) {
-          weight = (motion / 255.0) * (1.2 + orangeScore * 2.6);
-        } else if (motion >= 36.0) {
+        if (orangeScore >= 0.20) {
+          weight = (motion / 255.0) * (1.2 + orangeScore * 2.5);
+        } else if (isDarkAgainstSky) {
+          weight = (motion / 255.0) * 1.9;
+        } else if (motion >= 34.0) {
           weight = (motion / 255.0) * 0.55;
         } else {
           continue;
@@ -190,18 +207,18 @@ class BallBlobDetector {
 
         final cellIdx = gy * gridW + (x ~/ cellSize);
         cellEnergy[cellIdx] += weight;
-        cellOrange[cellIdx] += orangeScore;
+        cellOrange[cellIdx] += isDarkAgainstSky ? max(orangeScore, 0.45) : orangeScore;
         cellCount[cellIdx] += 1;
         cellSumX[cellIdx] += x * weight;
         cellSumY[cellIdx] += y * weight;
       }
     }
 
-    // Score each active 3x3 cell neighborhood to capture compact ball-sized blobs.
+    // Score each active cell neighborhood to capture compact ball-sized blobs.
     final radiusClamped = expectedRadiusPx.clamp(3.0, 26.0);
     final neighborR = max(1, (radiusClamped / cellSize).ceil());
     final maxAreaPx = pi * pow(radiusClamped * 2.8, 2);
-    final minAreaPx = max(6.0, pi * pow(radiusClamped * 0.35, 2));
+    final minAreaPx = max(4.0, pi * pow(radiusClamped * 0.30, 2));
 
     var bestScore = 0.0;
     var bestCx = 0.0;
@@ -244,7 +261,7 @@ class BallBlobDetector {
         }
 
         if (totalCount < minAreaPx || totalCount > maxAreaPx) continue;
-        if (totalEnergy < 1.8) continue;
+        if (totalEnergy < 0.85) continue;
 
         final cx = sumX / totalEnergy;
         final cy = sumY / totalEnergy;
@@ -449,7 +466,7 @@ class BallTrajectoryFitter {
     final angleDeg = (launchAngleOverrideDeg ?? derivedAngle).clamp(32.0, 62.0);
     final angleRad = angleDeg * pi / 180.0;
 
-    final spanX = max(imageWidth * 0.42, torsoLen * 1.9);
+    final spanX = (torsoLen * 2.1).clamp(imageWidth * 0.22, imageWidth * 0.48);
     const flightSec = 0.95;
     final vxAbs = spanX / flightSec;
     final vx = sign * vxAbs;

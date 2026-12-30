@@ -203,5 +203,28 @@ void main() {
       ]);
       expect(untouchedLong[2].landmarks, isEmpty);
     });
+
+    test('suppresses isolated 1-frame wrist teleport spike', () {
+      PoseFrame makeFrame(int ts, double wristX, double wristY) => PoseFrame(
+            timestampMs: ts,
+            imageWidth: 720,
+            imageHeight: 1280,
+            landmarks: {
+              PoseLandmarkId.rightShoulder: const PosePoint(x: 360, y: 500),
+              PoseLandmarkId.rightHip: const PosePoint(x: 360, y: 600), // torso = 100px
+              PoseLandmarkId.rightWrist: PosePoint(x: wristX, y: wristY),
+            },
+          );
+
+      final smoothed = PoseSequenceSmoother.fillShortGaps([
+        makeFrame(0, 390, 420),
+        makeFrame(50, 170, 300), // >220px 1-frame ML Kit outlier spike
+        makeFrame(100, 394, 416),
+      ]);
+
+      final fixedWrist = smoothed[1][PoseLandmarkId.rightWrist]!;
+      expect(fixedWrist.x, closeTo(392.0, 1.0));
+      expect(fixedWrist.y, closeTo(418.0, 1.0));
+    });
   });
 }

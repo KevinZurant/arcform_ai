@@ -112,5 +112,48 @@ void main() {
       expect(window.startIndex, greaterThan(45));
       expect(window.endIndex, greaterThanOrEqualTo(metrics.followThroughIndex));
     });
+
+    test('rejects foreshortened 39° elbow and 24° knee overlap glitches', () {
+      final shot = DemoShotFactory.generateDemoFrames(hand: ShootingHand.right);
+      // Inject 2D camera-overlap foreshortening frames (~1.0s before release, and inside set window).
+      final injected = List<PoseFrame>.from(shot);
+      const glitchShoulder = PosePoint(x: 340, y: 500);
+      const glitchElbow = PosePoint(x: 340, y: 630);
+      const glitchWristRad = (39.0 - 90.0) * pi / 180.0;
+      final glitchWrist = PosePoint(
+        x: glitchElbow.x + cos(glitchWristRad) * 120.0,
+        y: glitchElbow.y + sin(glitchWristRad) * 120.0,
+      );
+      const glitchHip = PosePoint(x: 340, y: 740);
+      const glitchKnee = PosePoint(x: 340, y: 920);
+      const glitchAnkleRad = (90.0 + 24.0) * pi / 180.0;
+      final glitchAnkle = PosePoint(
+        x: glitchKnee.x + cos(glitchAnkleRad) * 180.0,
+        y: glitchKnee.y + sin(glitchAnkleRad) * 180.0,
+      );
+
+      for (final idx in [8, 9, 10]) {
+        injected[idx] = PoseFrame(
+          timestampMs: shot[idx].timestampMs,
+          imageWidth: 720,
+          imageHeight: 1280,
+          landmarks: {
+            PoseLandmarkId.rightShoulder: glitchShoulder,
+            PoseLandmarkId.rightElbow: glitchElbow,
+            PoseLandmarkId.rightWrist: glitchWrist,
+            PoseLandmarkId.rightHip: glitchHip,
+            PoseLandmarkId.rightKnee: glitchKnee,
+            PoseLandmarkId.rightAnkle: glitchAnkle,
+          },
+        );
+      }
+
+      final metrics = ShotPhaseDetector.analyzeSequence(injected, ShootingHand.right);
+      expect(metrics, isNotNull);
+      expect(metrics!.setElbowAngle, greaterThanOrEqualTo(58.0));
+      expect(metrics.kneeBendAngle, isNotNull);
+      expect(metrics.kneeBendAngle!, greaterThanOrEqualTo(75.0));
+      expect(metrics.formScore, greaterThanOrEqualTo(80));
+    });
   });
 }

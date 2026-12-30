@@ -19,8 +19,8 @@ import 'video_frame_extractor.dart';
 /// Falls back cleanly to a kinematic estimated arc when the ball exits frame
 /// quickly or lighting prevents reliable detection.
 class BallTrajectoryTracker {
-  static const int _targetDecodeWidth = 240;
-  static const int _maxPostReleaseFrames = 22;
+  static const int _targetDecodeWidth = 480;
+  static const int _maxPostReleaseFrames = 26;
 
   const BallTrajectoryTracker();
 
@@ -115,9 +115,12 @@ class BallTrajectoryTracker {
 
           final roiMinY =
               max(0.0, wristScaledY - currH * (0.45 + elapsedSec * 0.30));
+          final shoulderY = GeometryMath.isVisible(shoulder)
+              ? shoulder!.y * scaleY
+              : wristScaledY + currH * 0.12;
           final roiMaxY = min(
             currH - 1.0,
-            (GeometryMath.isVisible(shoulder) ? shoulder!.y * scaleY : wristScaledY + currH * 0.12),
+            max(shoulderY, wristScaledY + currH * 0.22),
           );
 
           final candidate = BallBlobDetector.detectBestCandidate(

@@ -76,9 +76,21 @@ class HighlightVideoExporter {
 
     final frames = PoseSequenceSmoother.fillShortGaps(analysis.frames);
     final metrics = analysis.metrics;
-    final window = ShotPhaseDetector.computeShotWindow(frames, metrics);
-    final startIdx = window.startIndex;
-    final endIdx = window.endIndex;
+    final baseWindow = ShotPhaseDetector.computeShotWindow(
+      frames,
+      metrics,
+      postFollowThroughMs: 950,
+    );
+    final startIdx = baseWindow.startIndex;
+    var endIdx = baseWindow.endIndex;
+    final relTs = frames[metrics.releaseIndex.clamp(0, frames.length - 1)].timestampMs;
+    final targetArcEnd = analysis.ballArc != null
+        ? min(analysis.ballArc!.endTimestampMs, relTs + 1250)
+        : relTs + 1150;
+    while (endIdx < frames.length - 1 &&
+        frames[endIdx + 1].timestampMs <= targetArcEnd) {
+      endIdx++;
+    }
     final windowIndices = <int>[
       for (var i = startIdx; i <= endIdx; i++) i,
     ];
@@ -209,8 +221,16 @@ class HighlightVideoExporter {
             ballArc: resolvedArc,
             includeArc: includeArc,
             isReleaseSpotlight: isRelease,
-            arcDisplayTimestampMs:
-                isRelease ? resolvedArc?.endTimestampMs : poseFrame.timestampMs,
+            arcDisplayTimestampMs: resolvedArc == null
+                ? poseFrame.timestampMs
+                : (isRelease
+                    ? resolvedArc.releaseTimestampMs + 140
+                    : (frameIdx > metrics.releaseIndex
+                        ? max(
+                            poseFrame.timestampMs,
+                            resolvedArc.releaseTimestampMs + 140,
+                          )
+                        : poseFrame.timestampMs)),
             archetype: archetype,
             matchPercent: matchPercent,
             isZh: isZh,

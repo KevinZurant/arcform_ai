@@ -256,6 +256,59 @@ void main() {
       expect(det!.x, closeTo(184.0, 6.0));
       expect(det.y, closeTo(168.0, 6.0));
     });
+
+    test('detects small backlit dark-brown basketball against bright blue sky', () {
+      const w = 240;
+      const h = 320;
+      final prev = Uint8List(w * h * 4);
+      final curr = Uint8List(w * h * 4);
+
+      // Fill bright outdoor blue sky background (R=75, G=148, B=225)
+      for (var i = 0; i < w * h * 4; i += 4) {
+        prev[i] = 75;
+        prev[i + 1] = 148;
+        prev[i + 2] = 225;
+        prev[i + 3] = 255;
+        curr[i] = 75;
+        curr[i + 1] = 148;
+        curr[i + 2] = 225;
+        curr[i + 3] = 255;
+      }
+
+      // Draw small shadowed dark-brown ball (r=5) centered at (132, 96)
+      const targetX = 132;
+      const targetY = 96;
+      const r = 5;
+      for (var y = targetY - r; y <= targetY + r; y++) {
+        for (var x = targetX - r; x <= targetX + r; x++) {
+          if (pow(x - targetX, 2) + pow(y - targetY, 2) <= r * r) {
+            final idx = (y * w + x) * 4;
+            curr[idx] = 88;
+            curr[idx + 1] = 52;
+            curr[idx + 2] = 36;
+          }
+        }
+      }
+
+      final det = BallBlobDetector.detectBestCandidate(
+        currRgba: curr,
+        prevRgba: prev,
+        width: w,
+        height: h,
+        timestampMs: 1120,
+        fullImageWidth: 480,
+        fullImageHeight: 640,
+        roiMinX: 60,
+        roiMaxX: 210,
+        roiMinY: 20,
+        roiMaxY: 180,
+        expectedRadiusPx: 5,
+      );
+
+      expect(det, isNotNull);
+      expect(det!.x, closeTo(264.0, 8.0));
+      expect(det.y, closeTo(192.0, 8.0));
+    });
   });
 
   group('BallArcTrajectory JSON serialization', () {
