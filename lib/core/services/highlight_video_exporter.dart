@@ -17,16 +17,23 @@ import '../geometry/pose_sequence_smoother.dart';
 import '../geometry/pro_archetype_matcher.dart';
 import '../geometry/pro_ghost_generator.dart';
 import '../geometry/shot_phase_detector.dart';
+import '../models/reel_theme.dart';
 import '../models/shooting_hand.dart';
 import '../models/shot_analysis.dart';
 import 'video_frame_extractor.dart';
 
-/// Composites a slow-motion vertical highlight clip (skeleton HUD + optional
-/// Pro Form Ghost + broadcast score/metrics bar + optional watermark) and
-/// encodes it into an H.264 MP4 via the native `VideoHighlightExporter` channel.
+/// Composites a 3-beat themed 9:16 broadcast highlight clip:
+///   Beat 1 — Slow-mo `ShotWindow` with skeleton HUD, optional Ghost & Shot Arc
+///   Beat 2 — Release freeze-frame spotlight with darkened vignette & full arc
+///   Beat 3 — 1.2s End-Card bumper with archetype match ring & unlock tip
+/// Encodes to H.264 MP4 via the native `VideoHighlightExporter` channel.
 class HighlightVideoExporter {
+  static const double _logicalWidth = 544.0;
+  static const double _logicalHeight = 960.0;
   static const int exportWidth = 544;
   static const int exportHeight = 960;
+  static const int hdExportWidth = 720;
+  static const int hdExportHeight = 1280;
   static const int exportFps = 10;
   static const MethodChannel _channel =
       MethodChannel('com.arcform.shotcoach/video_exporter');
@@ -46,9 +53,15 @@ class HighlightVideoExporter {
     required String followThroughLabel,
     required String liveLabel,
     bool includeArc = true,
+    bool highDefinition = false,
+    ReelVisualTheme theme = ReelVisualTheme.broadcastOrange,
     BallArcTrajectory? ballArc,
     ProShootingArchetype? archetype,
     int? matchPercent,
+    String? archetypeName,
+    String? styleTag,
+    String? unlockTipText,
+    bool isZh = false,
     void Function(double progress, String stage)? onProgress,
   }) async {
     if (kIsWeb) {
@@ -72,6 +85,9 @@ class HighlightVideoExporter {
     if (windowIndices.isEmpty) {
       throw const VideoExportException('Shot window is empty.');
     }
+
+    final outWidth = highDefinition ? hdExportWidth : exportWidth;
+    final outHeight = highDefinition ? hdExportHeight : exportHeight;
 
     final workDir = await getTemporaryDirectory();
     final runDir = Directory(
@@ -135,7 +151,7 @@ class HighlightVideoExporter {
 
       final compositedPaths = <String>[];
       final repeatCounts = <int>[];
-      const canvasSize = Size(544.0, 960.0);
+      const logicalSize = Size(_logicalWidth, _logicalHeight);
 
       for (var i = 0; i < windowIndices.length; i++) {
         final frameIdx = windowIndices[i];
@@ -158,9 +174,9 @@ class HighlightVideoExporter {
                 ? releaseLabel
                 : (isFt ? followThroughLabel : liveLabel));
         final phaseColor = isSet
-            ? AppColors.primary
+            ? Color(theme.primaryHex)
             : (isReleaseBand
-                ? AppColors.accent
+                ? Color(theme.secondaryHex)
                 : (isFt ? AppColors.amber : AppColors.textSecondary));
 
         final ghost = includeGhost
@@ -172,12 +188,16 @@ class HighlightVideoExporter {
                 facingSign: facingSign,
                 proportions: proportions,
                 archetype: archetype,
+                archetypeLabel: archetype?.shortLabel(isZh),
               )
             : null;
 
         try {
           final pngBytes = await _renderFramePng(
-            canvasSize: canvasSize,
+            logicalSize: logicalSize,
+            outWidth: outWidth,
+            outHeight: outHeight,
+            theme: theme,
             bgImage: bgImage,
             poseFrame: poseFrame,
             analysis: analysis,
@@ -188,25 +208,48 @@ class HighlightVideoExporter {
             includeWatermark: includeWatermark,
             ballArc: resolvedArc,
             includeArc: includeArc,
+            isReleaseSpotlight: isRelease,
             arcDisplayTimestampMs:
                 isRelease ? resolvedArc?.endTimestampMs : poseFrame.timestampMs,
             archetype: archetype,
             matchPercent: matchPercent,
+            isZh: isZh,
           );
           final outPng = File(
             '${runDir.path}/hud_${i.toString().padLeft(4, '0')}.png',
           );
           await outPng.writeAsBytes(pngBytes, flush: true);
           compositedPaths.add(outPng.path);
-          // Hold the exact Release frame for ~0.9s for a broadcast freeze-frame spotlight.
+          // Beat 2: hold the exact Release frame for ~0.9s spotlight.
           repeatCounts.add(isRelease ? 9 : 1);
         } finally {
           bgImage?.dispose();
         }
 
         final ratio = (i + 1) / windowIndices.length;
-        onProgress?.call(0.18 + ratio * 0.56, 'compositing');
+        onProgress?.call(0.18 + ratio * 0.52, 'compositing');
       }
+
+      // Beat 3: append a 1.2s broadcast End-Card bumper.
+      final endCardBytes = await _renderEndCardPng(
+        logicalSize: logicalSize,
+        outWidth: outWidth,
+        outHeight: outHeight,
+        theme: theme,
+        analysis: analysis,
+        ballArc: resolvedArc,
+        archetype: archetype,
+        matchPercent: matchPercent,
+        archetypeName: archetypeName ?? archetype?.name(isZh),
+        styleTag: styleTag ?? archetype?.styleTag(isZh),
+        unlockTipText: unlockTipText,
+        includeWatermark: includeWatermark,
+        isZh: isZh,
+      );
+      final endCardFile = File('${runDir.path}/end_card.png');
+      await endCardFile.writeAsBytes(endCardBytes, flush: true);
+      compositedPaths.add(endCardFile.path);
+      repeatCounts.add(12);
 
       if (compositedPaths.isEmpty) {
         throw const VideoExportException('No HUD frames could be rendered.');
@@ -222,8 +265,8 @@ class HighlightVideoExporter {
           'framePaths': compositedPaths,
           'repeatCounts': repeatCounts,
           'outputPath': outputPath,
-          'width': exportWidth,
-          'height': exportHeight,
+          'width': outWidth,
+          'height': outHeight,
           'fps': exportFps,
         },
       );
@@ -269,7 +312,10 @@ class HighlightVideoExporter {
   }
 
   Future<Uint8List> _renderFramePng({
-    required Size canvasSize,
+    required Size logicalSize,
+    required int outWidth,
+    required int outHeight,
+    required ReelVisualTheme theme,
     required ui.Image? bgImage,
     required PoseFrame poseFrame,
     required ShotAnalysis analysis,
@@ -280,20 +326,33 @@ class HighlightVideoExporter {
     required bool includeWatermark,
     BallArcTrajectory? ballArc,
     bool includeArc = true,
+    bool isReleaseSpotlight = false,
     int? arcDisplayTimestampMs,
     ProShootingArchetype? archetype,
     int? matchPercent,
+    bool isZh = false,
   }) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Offset.zero & canvasSize);
+    final bgColor = Color(theme.backgroundHex);
+    final surfaceColor = Color(theme.surfaceHex);
+    final borderColor = Color(theme.borderHex);
+    final primaryColor = Color(theme.primaryHex);
+    final secondaryColor = Color(theme.secondaryHex);
+    final arcPalette = theme.arcColorHexes.map(Color.new).toList();
 
-    // 1. Dark court backdrop
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, outWidth.toDouble(), outHeight.toDouble()),
+    );
+    canvas.scale(outWidth / logicalSize.width, outHeight / logicalSize.height);
+
+    // 1. Theme backdrop
     canvas.drawRect(
-      Offset.zero & canvasSize,
-      Paint()..color = AppColors.background,
+      Offset.zero & logicalSize,
+      Paint()..color = bgColor,
     );
 
-    // 2. Reserve top/bottom chrome slightly or draw full-bleed video + HUD inside stage
+    // 2. Video + HUD stage
     const stageRect = Rect.fromLTWH(0, 72, 544, 725);
     if (bgImage != null) {
       final srcW = bgImage.width.toDouble();
@@ -315,6 +374,21 @@ class HighlightVideoExporter {
       );
     }
 
+    // Beat 2 vignette spotlight at exact Release freeze-frame
+    if (isReleaseSpotlight) {
+      canvas.drawRect(
+        stageRect,
+        Paint()
+          ..shader = RadialGradient(
+            radius: 0.72,
+            colors: [
+              Colors.transparent,
+              Colors.black.withValues(alpha: 0.56),
+            ],
+          ).createShader(stageRect),
+      );
+    }
+
     canvas.save();
     canvas.translate(stageRect.left, stageRect.top);
     final painter = PoseHudPainter(
@@ -322,13 +396,16 @@ class HighlightVideoExporter {
       shootingHand: analysis.shootingHand,
       showHud: true,
       showGrid: bgImage == null,
-      phaseLabel: phaseLabel,
+      phaseLabel: isReleaseSpotlight
+          ? (isZh ? '出手定格高光' : 'RELEASE SPOTLIGHT')
+          : phaseLabel,
       phaseColor: phaseColor,
       proGhost: proGhost,
       showGhost: includeGhost && proGhost != null,
       ballArc: ballArc,
       showArc: includeArc && ballArc != null,
       arcDisplayTimestampMs: arcDisplayTimestampMs,
+      arcColors: arcPalette,
     );
     painter.paint(canvas, stageRect.size);
     canvas.restore();
@@ -338,8 +415,8 @@ class HighlightVideoExporter {
       canvas,
       'ARCFORM AI',
       const Offset(20, 26),
-      const TextStyle(
-        color: AppColors.primary,
+      TextStyle(
+        color: primaryColor,
         fontSize: 16,
         fontWeight: FontWeight.w900,
         letterSpacing: 1.4,
@@ -347,24 +424,23 @@ class HighlightVideoExporter {
     );
 
     if (archetype != null && matchPercent != null) {
-      final archColor = Color(archetype.accentColorHex);
       _drawBadgeLeft(
         canvas,
         leftEdge: 146,
         top: 22,
-        text: '$matchPercent% · ${archetype.shortLabelEn}',
-        accent: archColor,
+        text: '$matchPercent% · ${archetype.shortLabel(isZh)}',
+        accent: secondaryColor,
         fontSize: 11.5,
       );
     }
 
     final score = analysis.report.overallScore;
     final scoreColor = score >= 85
-        ? AppColors.accent
+        ? secondaryColor
         : (score >= 70 ? AppColors.amber : AppColors.danger);
     _drawBadgeRight(
       canvas,
-      rightEdge: canvasSize.width - 20,
+      rightEdge: logicalSize.width - 20,
       top: 20,
       text: '$score / 100',
       accent: scoreColor,
@@ -379,11 +455,11 @@ class HighlightVideoExporter {
       const Rect.fromLTWH(16, 816, 512, 86),
       const Radius.circular(18),
     );
-    canvas.drawRRect(barRect, Paint()..color = AppColors.surface);
+    canvas.drawRRect(barRect, Paint()..color = surfaceColor);
     canvas.drawRRect(
       barRect,
       Paint()
-        ..color = AppColors.border
+        ..color = borderColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.4,
     );
@@ -394,7 +470,7 @@ class HighlightVideoExporter {
       topY: 834,
       label: 'SET',
       value: '${m.setElbowAngle.toStringAsFixed(0)}°',
-      color: AppColors.primary,
+      color: primaryColor,
     );
     _drawMetricColumn(
       canvas,
@@ -402,7 +478,7 @@ class HighlightVideoExporter {
       topY: 834,
       label: 'RELEASE',
       value: '${m.releaseExtensionAngle.toStringAsFixed(0)}°',
-      color: AppColors.accent,
+      color: secondaryColor,
     );
     _drawMetricColumn(
       canvas,
@@ -418,28 +494,16 @@ class HighlightVideoExporter {
       topY: 834,
       label: ballArc != null && ballArc.isEstimated ? 'EST. ARC' : 'ARC',
       value: ballArc != null ? '${ballArc.launchAngleDeg.round()}°' : '--',
-      color: const Color(0xFFFBBF24),
+      color: arcPalette.length >= 2 ? arcPalette[1] : primaryColor,
     );
 
     // 5. Optional subtle watermark for free exports
     if (includeWatermark) {
-      final wm = TextPainter(
-        text: const TextSpan(
-          text: 'Analyzed with ArcForm AI',
-          style: TextStyle(
-            color: AppColors.textMuted,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.6,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      wm.paint(canvas, Offset((canvasSize.width - wm.width) / 2, 920));
+      _drawWatermark(canvas, logicalSize);
     }
 
     final picture = recorder.endRecording();
-    final image = await picture.toImage(exportWidth, exportHeight);
+    final image = await picture.toImage(outWidth, outHeight);
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     picture.dispose();
@@ -450,12 +514,324 @@ class HighlightVideoExporter {
     return byteData.buffer.asUint8List();
   }
 
+  Future<Uint8List> _renderEndCardPng({
+    required Size logicalSize,
+    required int outWidth,
+    required int outHeight,
+    required ReelVisualTheme theme,
+    required ShotAnalysis analysis,
+    required BallArcTrajectory? ballArc,
+    required ProShootingArchetype? archetype,
+    required int? matchPercent,
+    required String? archetypeName,
+    required String? styleTag,
+    required String? unlockTipText,
+    required bool includeWatermark,
+    required bool isZh,
+  }) async {
+    final bgColor = Color(theme.backgroundHex);
+    final surfaceColor = Color(theme.surfaceHex);
+    final borderColor = Color(theme.borderHex);
+    final primaryColor = Color(theme.primaryHex);
+    final secondaryColor = Color(theme.secondaryHex);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, outWidth.toDouble(), outHeight.toDouble()),
+    );
+    canvas.scale(outWidth / logicalSize.width, outHeight / logicalSize.height);
+
+    // Atmospheric themed background
+    canvas.drawRect(
+      Offset.zero & logicalSize,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.lerp(bgColor, primaryColor, 0.16) ?? bgColor,
+            bgColor,
+            Color.lerp(bgColor, secondaryColor, 0.10) ?? bgColor,
+          ],
+        ).createShader(Offset.zero & logicalSize),
+    );
+
+    // Brand header
+    _drawCenteredText(
+      canvas,
+      'ARCFORM AI',
+      centerX: logicalSize.width / 2,
+      topY: 112,
+      style: TextStyle(
+        color: primaryColor,
+        fontSize: 22,
+        fontWeight: FontWeight.w900,
+        letterSpacing: 2.2,
+      ),
+    );
+    _drawCenteredText(
+      canvas,
+      isZh ? 'AI 篮球投篮风格诊断' : 'AI SHOT BREAKDOWN CARD',
+      centerX: logicalSize.width / 2,
+      topY: 146,
+      style: const TextStyle(
+        color: AppColors.textSecondary,
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 1.5,
+      ),
+    );
+
+    // Center hero ring (Match % if available, else Form Score)
+    final score = analysis.report.overallScore;
+    final heroVal = matchPercent ?? score;
+    final heroLabel = matchPercent != null
+        ? (isZh ? '球风匹配度' : 'STYLE MATCH')
+        : (isZh ? '综合动作分' : 'FORM SCORE');
+    const center = Offset(272, 330);
+    const radius = 112.0;
+
+    canvas.drawCircle(
+      center,
+      radius + 14,
+      Paint()
+        ..color = primaryColor.withValues(alpha: 0.16)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 24),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = surfaceColor
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = borderColor
+        ..strokeWidth = 14
+        ..style = PaintingStyle.stroke,
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -pi / 2,
+      2 * pi * (heroVal.clamp(0, 100) / 100.0),
+      false,
+      Paint()
+        ..shader = SweepGradient(
+          colors: [primaryColor, secondaryColor, primaryColor],
+        ).createShader(Rect.fromCircle(center: center, radius: radius))
+        ..strokeWidth = 14
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke,
+    );
+    _drawCenteredText(
+      canvas,
+      '$heroVal%',
+      centerX: center.dx,
+      topY: center.dy - 46,
+      style: TextStyle(
+        color: primaryColor,
+        fontSize: 64,
+        fontWeight: FontWeight.w900,
+      ),
+    );
+    _drawCenteredText(
+      canvas,
+      heroLabel,
+      centerX: center.dx,
+      topY: center.dy + 34,
+      style: const TextStyle(
+        color: AppColors.textSecondary,
+        fontSize: 13,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 1.4,
+      ),
+    );
+
+    // Archetype title & style tag
+    final displayTitle = archetypeName ?? analysis.title;
+    _drawCenteredText(
+      canvas,
+      displayTitle,
+      centerX: logicalSize.width / 2,
+      topY: 482,
+      style: const TextStyle(
+        color: AppColors.textPrimary,
+        fontSize: 28,
+        fontWeight: FontWeight.w900,
+      ),
+    );
+
+    final badgeText = styleTag != null
+        ? '$styleTag  ·  ${isZh ? '动作分' : 'SCORE'} $score/100'
+        : '${isZh ? '动作分' : 'FORM SCORE'} $score / 100';
+    _drawCenteredText(
+      canvas,
+      badgeText,
+      centerX: logicalSize.width / 2,
+      topY: 526,
+      style: TextStyle(
+        color: secondaryColor,
+        fontSize: 13,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 1.0,
+      ),
+    );
+
+    // 4-column metric card
+    final m = analysis.metrics;
+    final kneeStr =
+        m.kneeBendAngle != null ? '${m.kneeBendAngle!.toStringAsFixed(0)}°' : '--';
+    final cardRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(28, 586, 488, 114),
+      const Radius.circular(22),
+    );
+    canvas.drawRRect(cardRect, Paint()..color = surfaceColor);
+    canvas.drawRRect(
+      cardRect,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+    _drawMetricColumn(
+      canvas,
+      centerX: 90,
+      topY: 616,
+      label: 'SET',
+      value: '${m.setElbowAngle.toStringAsFixed(0)}°',
+      color: primaryColor,
+    );
+    _drawMetricColumn(
+      canvas,
+      centerX: 211,
+      topY: 616,
+      label: 'RELEASE',
+      value: '${m.releaseExtensionAngle.toStringAsFixed(0)}°',
+      color: secondaryColor,
+    );
+    _drawMetricColumn(
+      canvas,
+      centerX: 332,
+      topY: 616,
+      label: 'KNEE',
+      value: kneeStr,
+      color: AppColors.amber,
+    );
+    _drawMetricColumn(
+      canvas,
+      centerX: 454,
+      topY: 616,
+      label: ballArc != null && ballArc.isEstimated ? 'EST. ARC' : 'ARC',
+      value: ballArc != null ? '${ballArc.launchAngleDeg.round()}°' : '--',
+      color: theme.arcColorHexes.length >= 2
+          ? Color(theme.arcColorHexes[1])
+          : primaryColor,
+    );
+
+    // #1 Unlock Tip card
+    if (unlockTipText != null && unlockTipText.isNotEmpty) {
+      final tipRect = RRect.fromRectAndRadius(
+        const Rect.fromLTWH(28, 728, 488, 110),
+        const Radius.circular(20),
+      );
+      canvas.drawRRect(
+        tipRect,
+        Paint()..color = primaryColor.withValues(alpha: 0.12),
+      );
+      canvas.drawRRect(
+        tipRect,
+        Paint()
+          ..color = primaryColor.withValues(alpha: 0.5)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+      _drawCenteredText(
+        canvas,
+        isZh ? '⚡ 头号突破建议' : '⚡ #1 UNLOCK TO LEVEL UP',
+        centerX: logicalSize.width / 2,
+        topY: 746,
+        style: TextStyle(
+          color: primaryColor,
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 1.0,
+        ),
+      );
+      final tipTp = TextPainter(
+        text: TextSpan(
+          text: unlockTipText,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            height: 1.4,
+          ),
+        ),
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        ellipsis: '…',
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: 440);
+      tipTp.paint(canvas, Offset(logicalSize.width / 2 - tipTp.width / 2, 776));
+    }
+
+    if (includeWatermark) {
+      _drawWatermark(canvas, logicalSize);
+    }
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(outWidth, outHeight);
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+
+    if (byteData == null) {
+      throw const VideoExportException('Could not encode end-card PNG.');
+    }
+    return byteData.buffer.asUint8List();
+  }
+
+  void _drawWatermark(Canvas canvas, Size logicalSize) {
+    final wm = TextPainter(
+      text: const TextSpan(
+        text: 'Analyzed with ArcForm AI',
+        style: TextStyle(
+          color: AppColors.textMuted,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.6,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    wm.paint(canvas, Offset((logicalSize.width - wm.width) / 2, 920));
+  }
+
   void _drawText(Canvas canvas, String text, Offset offset, TextStyle style) {
     final tp = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(canvas, offset);
+  }
+
+  void _drawCenteredText(
+    Canvas canvas,
+    String text, {
+    required double centerX,
+    required double topY,
+    required TextStyle style,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 492);
+    tp.paint(canvas, Offset(centerX - tp.width / 2, topY));
   }
 
   void _drawBadgeRight(

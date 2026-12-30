@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -389,6 +388,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
 
   void _openVideoExportSheet(ShotAnalysis shot) {
     final selectedMatch = _selectedMatchResult();
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -402,6 +402,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
         initialIncludeArc: _showArc,
         archetype: selectedMatch?.archetype,
         matchPercent: selectedMatch?.similarityPercent,
+        unlockTipText: selectedMatch?.unlockTip.tip(l10n.isZh),
         ballArc: _activeBallArc,
       ),
     );
@@ -445,7 +446,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       );
     }
 
-    final isLocked = !shot.isDemo && !monetization.isPro;
+    final canCompare = context.watch<HomeViewModel>().analyses.length >= 2;
 
     return Scaffold(
       appBar: AppBar(
@@ -454,6 +455,18 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
         ),
         actions: [
+          if (canCompare)
+            IconButton(
+              onPressed: () {
+                if (!shot.isDemo && !monetization.isPro) {
+                  context.push('/paywall');
+                  return;
+                }
+                context.push('/compare?rightId=${shot.id}');
+              },
+              icon: const Icon(Icons.compare_rounded),
+              tooltip: l10n.compareButton,
+            ),
           IconButton(
             onPressed: () => _openShareSheet(shot),
             icon: const Icon(Icons.ios_share_rounded),
@@ -492,18 +505,14 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
             accent: AppColors.accent,
           ),
           const SizedBox(height: 12),
-          if (isLocked)
-            _buildLockedCoachingTeaser(l10n, shot)
-          else ...[
-            _buildListCard(
-              title: l10n.fixesTitle,
-              items: shot.report.improvements,
-              icon: Icons.trending_up_rounded,
-              accent: AppColors.primary,
-            ),
-            const SizedBox(height: 12),
-            _buildDrillsCard(l10n, shot),
-          ],
+          _buildListCard(
+            title: l10n.fixesTitle,
+            items: shot.report.improvements,
+            icon: Icons.trending_up_rounded,
+            accent: AppColors.primary,
+          ),
+          const SizedBox(height: 12),
+          _buildDrillsCard(l10n, shot),
           const SizedBox(height: 16),
           _buildResultToggle(l10n, shot),
           const SizedBox(height: 12),
@@ -536,93 +545,6 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                 ),
               ),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLockedCoachingTeaser(AppLocalizations l10n, ShotAnalysis shot) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Stack(
-        children: [
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 5.5, sigmaY: 5.5),
-            child: IgnorePointer(
-              child: Column(
-                children: [
-                  _buildListCard(
-                    title: l10n.fixesTitle,
-                    items: shot.report.improvements,
-                    icon: Icons.trending_up_rounded,
-                    accent: AppColors.primary,
-                  ),
-                  const SizedBox(height: 12),
-                  _buildDrillsCard(l10n, shot),
-                ],
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: AppColors.background.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: AppColors.primary.withValues(alpha: 0.55),
-                  width: 1.4,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.primary.withValues(alpha: 0.18),
-                      border: Border.all(
-                        color: AppColors.primary.withValues(alpha: 0.6),
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.lock_rounded,
-                      color: AppColors.primary,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    l10n.lockedFixesTitle,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    l10n.lockedFixesBody,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12.5,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  ElevatedButton.icon(
-                    onPressed: () => context.push('/paywall'),
-                    icon: const Icon(Icons.workspace_premium_rounded, size: 18),
-                    label: Text(l10n.unlockWithTrial),
-                  ),
-                ],
-              ),
-            ),
           ),
         ],
       ),

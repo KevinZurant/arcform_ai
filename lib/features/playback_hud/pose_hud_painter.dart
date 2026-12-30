@@ -26,6 +26,7 @@ class PoseHudPainter extends CustomPainter {
   final BallArcTrajectory? ballArc;
   final bool showArc;
   final int? arcDisplayTimestampMs;
+  final List<Color>? arcColors;
   final bool isActiveShotWindow;
 
   const PoseHudPainter({
@@ -40,6 +41,7 @@ class PoseHudPainter extends CustomPainter {
     this.ballArc,
     this.showArc = true,
     this.arcDisplayTimestampMs,
+    this.arcColors,
     this.isActiveShotWindow = true,
   });
 
@@ -514,17 +516,21 @@ class PoseHudPainter extends CustomPainter {
         .map((p) => transform.map(PosePoint(x: p.x, y: p.y)))
         .toList();
 
+    final palette = (arcColors != null && arcColors!.length >= 2)
+        ? arcColors!
+        : const [
+            Color(0xFFFF5C1A),
+            Color(0xFFFBBF24),
+            Color(0xFF00E5A0),
+          ];
+    final bloomBase = palette.first;
+    final badgeAccent = palette.length >= 2 ? palette[1] : palette.first;
+
     final bounds = Rect.fromPoints(offsets.first, offsets.last).inflate(24);
-    final midShader = const LinearGradient(
-      colors: [
-        Color(0xFFFF5C1A),
-        Color(0xFFFBBF24),
-        Color(0xFF00E5A0),
-      ],
-    ).createShader(bounds);
+    final midShader = LinearGradient(colors: palette).createShader(bounds);
 
     final bloomPaint = Paint()
-      ..color = const Color(0xFFFF6B1A).withValues(alpha: 0.34)
+      ..color = bloomBase.withValues(alpha: 0.34)
       ..strokeWidth = 11.5 * bodyScale.clamp(0.7, 1.15)
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -570,13 +576,13 @@ class PoseHudPainter extends CustomPainter {
       head,
       headRadius * 2.2,
       Paint()
-        ..color = const Color(0xFFFF7A1A).withValues(alpha: 0.35)
+        ..color = bloomBase.withValues(alpha: 0.35)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
     );
     canvas.drawCircle(
       head,
       headRadius,
-      Paint()..color = const Color(0xFFFF6B1A),
+      Paint()..color = bloomBase,
     );
     canvas.drawCircle(
       head,
@@ -592,7 +598,7 @@ class PoseHudPainter extends CustomPainter {
       text: TextSpan(
         text: labelText,
         style: TextStyle(
-          color: arc.isEstimated ? AppColors.amber : const Color(0xFFFBBF24),
+          color: arc.isEstimated ? AppColors.amber : badgeAccent,
           fontSize: 10.5,
           fontWeight: FontWeight.w900,
           letterSpacing: 0.7,
@@ -617,7 +623,7 @@ class PoseHudPainter extends CustomPainter {
     canvas.drawRRect(
       pillRect,
       Paint()
-        ..color = (arc.isEstimated ? AppColors.amber : const Color(0xFFFBBF24))
+        ..color = (arc.isEstimated ? AppColors.amber : badgeAccent)
             .withValues(alpha: 0.72)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1,
@@ -731,6 +737,7 @@ class PoseHudPainter extends CustomPainter {
         oldDelegate.showArc != showArc ||
         oldDelegate.ballArc != ballArc ||
         oldDelegate.arcDisplayTimestampMs != arcDisplayTimestampMs ||
+        oldDelegate.arcColors != arcColors ||
         oldDelegate.isActiveShotWindow != isActiveShotWindow;
   }
 }

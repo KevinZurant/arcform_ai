@@ -9,6 +9,7 @@ import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
 import '../../core/geometry/ball_trajectory_fitter.dart';
 import '../../core/geometry/pro_archetype_matcher.dart';
+import '../../core/models/reel_theme.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/highlight_video_exporter.dart';
 import '../../core/services/monetization_service.dart';
@@ -22,6 +23,7 @@ class VideoExportSheet extends StatefulWidget {
   final bool initialIncludeArc;
   final ProShootingArchetype? archetype;
   final int? matchPercent;
+  final String? unlockTipText;
   final BallArcTrajectory? ballArc;
 
   const VideoExportSheet({
@@ -31,6 +33,7 @@ class VideoExportSheet extends StatefulWidget {
     this.initialIncludeArc = true,
     this.archetype,
     this.matchPercent,
+    this.unlockTipText,
     this.ballArc,
   });
 
@@ -42,6 +45,7 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
   final HighlightVideoExporter _exporter = HighlightVideoExporter();
   late bool _includeGhost;
   late bool _includeArc;
+  ReelVisualTheme _selectedTheme = ReelVisualTheme.broadcastOrange;
   bool _isExporting = false;
   bool _isSaving = false;
   double _progress = 0.0;
@@ -79,9 +83,15 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
         followThroughLabel: l10n.phaseFollowThrough,
         liveLabel: l10n.phaseLive,
         includeArc: _includeArc,
+        highDefinition: isPro,
+        theme: _selectedTheme,
         ballArc: widget.ballArc,
         archetype: widget.archetype,
         matchPercent: widget.matchPercent,
+        archetypeName: widget.archetype?.name(l10n.isZh),
+        styleTag: widget.archetype?.styleTag(l10n.isZh),
+        unlockTipText: widget.unlockTipText,
+        isZh: l10n.isZh,
         onProgress: (value, stage) {
           if (!mounted) return;
           setState(() {
@@ -318,6 +328,106 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
                       ? null
                       : (v) => setState(() => _includeArc = v),
                 ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l10n.reelThemeTitle,
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.0,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: ReelVisualTheme.all.map((theme) {
+                  final locked = theme.isProOnly &&
+                      !isPro &&
+                      !widget.analysis.isDemo;
+                  final selected = _selectedTheme.id == theme.id;
+                  final accent = Color(theme.primaryHex);
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        right: theme.id == ReelVisualTheme.all.last.id ? 0 : 8,
+                      ),
+                      child: GestureDetector(
+                        onTap: _isExporting
+                            ? null
+                            : () {
+                                if (locked) {
+                                  Navigator.of(context).pop();
+                                  context.push('/paywall');
+                                  return;
+                                }
+                                setState(() => _selectedTheme = theme);
+                              },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? accent.withValues(alpha: 0.16)
+                                : AppColors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: selected ? accent : AppColors.border,
+                              width: selected ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          Color(theme.primaryHex),
+                                          Color(theme.secondaryHex),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (locked) ...[
+                                    const SizedBox(width: 4),
+                                    const Icon(
+                                      Icons.lock_rounded,
+                                      size: 11,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                theme.name(l10n.isZh),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: selected
+                                      ? accent
+                                      : (locked
+                                          ? AppColors.textMuted
+                                          : AppColors.textSecondary),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
               ),
               const SizedBox(height: 12),
               Container(

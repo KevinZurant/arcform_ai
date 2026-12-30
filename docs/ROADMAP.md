@@ -62,13 +62,13 @@ Add the visual "wow" moment missing from skeleton-only analysis: an ESPN-style g
 ### M3 — Viral 9:16 Broadcast Reel, Before/After Split-Screen & Visual Paywall
 Create genuine social currency and shift monetization from commoditized text tips to high-perceived-value visual features.
 
-- [ ] Upgrade `HighlightVideoExporter` to a **3-beat 9:16 broadcast reel**:
+- [x] Upgrade `HighlightVideoExporter` to a **3-beat 9:16 broadcast reel**:
   1. Slow-motion `ShotWindow` with skeleton/archetype ghost + progressive glowing shot arc;
   2. `0.9s` darkened freeze-frame at `Release` with broadcast stat callout (`ARC 47° · REL 0.43s · 86% MATCH`);
   3. `1.2s` end-card with match %, overall score, and clean brand mark.
-- [ ] Add 3 selectable reel visual themes (*Broadcast Orange*, *Cyber Cyan*, *Minimal Black & Gold*).
-- [ ] Add **Before / After Split-Screen Comparison**: pick any 2 saved analyses and play them side-by-side aligned on their `Release` frame.
-- [ ] Restructure paywall around visual & progression privileges (not locked AI text):
+- [x] Add 3 selectable reel visual themes (*Broadcast Orange*, *Cyber Cyan*, *Minimal Black & Gold*).
+- [x] Add **Before / After Split-Screen Comparison**: pick any 2 saved analyses and play them side-by-side aligned on their `Release` frame.
+- [x] Restructure paywall around visual & progression privileges (not locked AI text):
   - **Free:** 3 analyses/week, Top 1 archetype match, watermarked 540p reel export, basic coaching tips.
   - **Pro (`$4.99/wk` or `$29.99/yr`, 3-day free trial):** unlimited analyses, watermark-free 1080p broadcast reels + all 3 themes, all 6 switchable archetype ghosts, synced Before/After split-screen comparison.
 
