@@ -375,5 +375,107 @@ void main() {
       expect(steepArc.arcMetricValue(), 'HIGH');
       expect(steepArc.arcMetricValue(isZh: true), '高弧');
     });
+
+    test('soft-anchored quadratic fit tracks perspective deceleration accurately despite hand offset', () {
+      // Simulate oblique rear shot with horizontal perspective deceleration (ax < 0)
+      const releaseTs = 1000;
+      const trueCx = 420.0;
+      const trueVx = -240.0;
+      const trueAx = 70.0; // decelerates leftward magnitude as ball flies deeper
+      const trueCy = 520.0;
+      const trueVy = -460.0;
+      const trueAy = 420.0;
+
+      final detections = [
+        for (var i = 1; i <= 9; i++)
+          BallDetection(
+            timestampMs: releaseTs + i * 90,
+            x: trueCx + trueVx * (i * 0.09) + trueAx * pow(i * 0.09, 2),
+            y: trueCy + trueVy * (i * 0.09) + trueAy * pow(i * 0.09, 2),
+            radiusPx: 10,
+            confidence: 0.9,
+          ),
+      ];
+
+      // Hand anchor intentionally offset by ~25px
+      final arc = BallTrajectoryFitter.fitFromDetections(
+        detections: detections,
+        releaseTimestampMs: releaseTs,
+        releaseX: trueCx + 24.0,
+        releaseY: trueCy + 10.0,
+        imageWidth: 720,
+        imageHeight: 1280,
+        facingSign: -1,
+        torsoLen: 140,
+      );
+
+      expect(arc, isNotNull);
+      expect(arc!.isEstimated, isFalse);
+      final lastDet = detections.last;
+      final closest = arc.points.reduce(
+        (a, b) =>
+            (a.timestampMs - lastDet.timestampMs).abs() <=
+                    (b.timestampMs - lastDet.timestampMs).abs()
+                ? a
+                : b,
+      );
+      final errPx = sqrt(
+        pow(closest.x - lastDet.x, 2) + pow(closest.y - lastDet.y, 2),
+      );
+      expect(errPx, lessThanOrEqualTo(10.0));
+    });
+
+    test('BallBlobDetector detects warm-brown basketball crossing green foliage', () {
+      const w = 240;
+      const h = 320;
+      final prev = Uint8List(w * h * 4);
+      final curr = Uint8List(w * h * 4);
+
+      // Green outdoor tree canopy background (R=55, G=128, B=52)
+      for (var i = 0; i < w * h * 4; i += 4) {
+        prev[i] = 55;
+        prev[i + 1] = 128;
+        prev[i + 2] = 52;
+        prev[i + 3] = 255;
+        curr[i] = 55;
+        curr[i + 1] = 128;
+        curr[i + 2] = 52;
+        curr[i + 3] = 255;
+      }
+
+      // Draw warm-brown moving ball (r=5) centered at (110, 140)
+      const targetX = 110;
+      const targetY = 140;
+      const r = 5;
+      for (var y = targetY - r; y <= targetY + r; y++) {
+        for (var x = targetX - r; x <= targetX + r; x++) {
+          if (pow(x - targetX, 2) + pow(y - targetY, 2) <= r * r) {
+            final idx = (y * w + x) * 4;
+            curr[idx] = 152;
+            curr[idx + 1] = 84;
+            curr[idx + 2] = 38;
+          }
+        }
+      }
+
+      final det = BallBlobDetector.detectBestCandidate(
+        currRgba: curr,
+        prevRgba: prev,
+        width: w,
+        height: h,
+        timestampMs: 1350,
+        fullImageWidth: 480,
+        fullImageHeight: 640,
+        roiMinX: 50,
+        roiMaxX: 190,
+        roiMinY: 80,
+        roiMaxY: 220,
+        expectedRadiusPx: 5,
+      );
+
+      expect(det, isNotNull);
+      expect(det!.x, closeTo(220.0, 8.0));
+      expect(det.y, closeTo(280.0, 8.0));
+    });
   });
 }

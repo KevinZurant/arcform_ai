@@ -79,8 +79,8 @@ class BallTrajectoryTracker {
     Uint8List? prevRgba;
     int prevW = 0;
     int prevH = 0;
-    double? lastDetX;
-    double? lastDetY;
+    BallDetection? prevDet;
+    BallDetection? lastDet;
 
     try {
       for (var i = startIdx; i <= endIdx; i++) {
@@ -96,14 +96,14 @@ class BallTrajectoryTracker {
             prevW == currW &&
             prevH == currH &&
             i >= relIdx) {
-          final elapsedSec =
-              max(0.0, (extractedFrames[i].timestampMs - releaseTs) / 1000.0);
+          final currTs = extractedFrames[i].timestampMs;
+          final elapsedSec = max(0.0, (currTs - releaseTs) / 1000.0);
           final expectedRadius = (torsoLen * 0.13 * scaleX).clamp(4.0, 22.0);
 
           final wristScaledX = releaseX * scaleX;
           final wristScaledY = releaseY * scaleY;
 
-          // Expand ROI forward and upward as time after release grows.
+          // Expand ROI forward and downward during late descent toward the hoop.
           final forwardReach = currW * (0.18 + elapsedSec * 0.55);
           final backwardSlack = currW * 0.08;
           final roiMinX = facingSign >= 0
@@ -118,17 +118,32 @@ class BallTrajectoryTracker {
           final shoulderY = GeometryMath.isVisible(shoulder)
               ? shoulder!.y * scaleY
               : wristScaledY + currH * 0.12;
-          final roiMaxY = min(
-            currH - 1.0,
-            max(shoulderY, wristScaledY + currH * 0.22),
-          );
+          final descentReachY = elapsedSec > 0.40
+              ? wristScaledY + currH * 0.36
+              : wristScaledY + currH * 0.22;
+          final roiMaxY = min(currH - 1.0, max(shoulderY, descentReachY));
+
+          double? predX;
+          double? predY;
+          if (prevDet != null && lastDet != null) {
+            final dtPrev = lastDet.timestampMs - prevDet.timestampMs;
+            if (dtPrev > 0) {
+              final dtNext = currTs - lastDet.timestampMs;
+              final ratio = (dtNext / dtPrev).clamp(0.3, 2.2);
+              predX = (lastDet.x + (lastDet.x - prevDet.x) * ratio) * scaleX;
+              predY = (lastDet.y + (lastDet.y - prevDet.y) * ratio) * scaleY;
+            }
+          } else if (lastDet != null) {
+            predX = lastDet.x * scaleX;
+            predY = lastDet.y * scaleY;
+          }
 
           final candidate = BallBlobDetector.detectBestCandidate(
             currRgba: decoded.bytes,
             prevRgba: prevRgba,
             width: currW,
             height: currH,
-            timestampMs: extractedFrames[i].timestampMs,
+            timestampMs: currTs,
             fullImageWidth: fullW,
             fullImageHeight: fullH,
             roiMinX: roiMinX,
@@ -136,14 +151,14 @@ class BallTrajectoryTracker {
             roiMinY: roiMinY,
             roiMaxY: roiMaxY,
             expectedRadiusPx: expectedRadius,
-            predictedX: lastDetX == null ? null : lastDetX * scaleX,
-            predictedY: lastDetY == null ? null : lastDetY * scaleY,
+            predictedX: predX,
+            predictedY: predY,
           );
 
           if (candidate != null && candidate.confidence >= 0.30) {
             detections.add(candidate);
-            lastDetX = candidate.x;
-            lastDetY = candidate.y;
+            prevDet = lastDet;
+            lastDet = candidate;
           }
         }
 

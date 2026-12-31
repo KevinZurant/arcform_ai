@@ -46,6 +46,7 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
   late bool _includeGhost;
   late bool _includeArc;
   late bool _includeSwishBadge;
+  bool _includeAudio = true;
   ReelVisualTheme _selectedTheme = ReelVisualTheme.broadcastOrange;
   bool _isExporting = false;
   bool _isSaving = false;
@@ -86,6 +87,7 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
         liveLabel: l10n.phaseLive,
         includeArc: _includeArc,
         includeSwishBadge: _includeSwishBadge,
+        includeAudio: _includeAudio,
         highDefinition: isPro,
         theme: _selectedTheme,
         ballArc: widget.ballArc,
@@ -361,6 +363,37 @@ class _VideoExportSheetState extends State<VideoExportSheet> {
                       : (v) => setState(() => _includeSwishBadge = v),
                 ),
               ),
+              if (!widget.analysis.isDemo) ...[
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: SwitchListTile(
+                    value: _includeAudio,
+                    activeThumbColor: AppColors.primary,
+                    title: Text(
+                      l10n.includeAudioLabel,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      l10n.includeAudioSub,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    onChanged: _isExporting
+                        ? null
+                        : (v) => setState(() => _includeAudio = v),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Text(
                 l10n.reelThemeTitle,

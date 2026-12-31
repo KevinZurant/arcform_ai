@@ -32,6 +32,9 @@ class PoseHudPainter extends CustomPainter {
   final double topBadgeOffsetY;
   final bool ghostPillTopRight;
   final bool showGhostPill;
+  final double? customScale;
+  final double? customOffsetX;
+  final double? customOffsetY;
 
   const PoseHudPainter({
     required this.frame,
@@ -51,6 +54,9 @@ class PoseHudPainter extends CustomPainter {
     this.topBadgeOffsetY = 12.0,
     this.ghostPillTopRight = false,
     this.showGhostPill = true,
+    this.customScale,
+    this.customOffsetX,
+    this.customOffsetY,
   });
 
   static const _torsoLegConnections = [
@@ -72,12 +78,20 @@ class PoseHudPainter extends CustomPainter {
 
     if (!showHud) return;
 
-    final transform = _FitTransform(
-      srcWidth: frame.imageWidth <= 0 ? 720 : frame.imageWidth,
-      srcHeight: frame.imageHeight <= 0 ? 1280 : frame.imageHeight,
-      dstSize: size,
-      coverFit: coverFit,
-    );
+    final transform = (customScale != null &&
+            customOffsetX != null &&
+            customOffsetY != null)
+        ? _FitTransform.direct(
+            scale: customScale!,
+            offsetX: customOffsetX!,
+            offsetY: customOffsetY!,
+          )
+        : _FitTransform(
+            srcWidth: frame.imageWidth <= 0 ? 720 : frame.imageWidth,
+            srcHeight: frame.imageHeight <= 0 ? 1280 : frame.imageHeight,
+            dstSize: size,
+            coverFit: coverFit,
+          );
 
     final isRight = shootingHand == ShootingHand.right;
     final shoulderId =
@@ -759,6 +773,9 @@ class PoseHudPainter extends CustomPainter {
         oldDelegate.topBadgeOffsetY != topBadgeOffsetY ||
         oldDelegate.ghostPillTopRight != ghostPillTopRight ||
         oldDelegate.showGhostPill != showGhostPill ||
+        oldDelegate.customScale != customScale ||
+        oldDelegate.customOffsetX != customOffsetX ||
+        oldDelegate.customOffsetY != customOffsetY ||
         oldDelegate.isActiveShotWindow != isActiveShotWindow;
   }
 }
@@ -767,6 +784,12 @@ class _FitTransform {
   final double scale;
   final double offsetX;
   final double offsetY;
+
+  const _FitTransform.direct({
+    required this.scale,
+    required this.offsetX,
+    required this.offsetY,
+  });
 
   _FitTransform({
     required double srcWidth,

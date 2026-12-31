@@ -205,6 +205,8 @@ final class VideoHighlightExporter {
       let width = rawWidth % 2 == 0 ? rawWidth : rawWidth - 1
       let height = rawHeight % 2 == 0 ? rawHeight : rawHeight - 1
       let fps = max(4, min(30, args["fps"] as? Int ?? 10))
+      let sourceVideoPath = args["sourceVideoPath"] as? String
+      let audioStartMs = max(0, args["audioStartMs"] as? Int ?? 0)
 
       encode(
         framePaths: framePaths,
@@ -213,6 +215,8 @@ final class VideoHighlightExporter {
         width: width,
         height: height,
         fps: fps,
+        sourceVideoPath: sourceVideoPath,
+        audioStartMs: audioStartMs,
         result: result
       )
     }
@@ -225,13 +229,38 @@ final class VideoHighlightExporter {
     width: Int,
     height: Int,
     fps: Int,
+    sourceVideoPath: String?,
+    audioStartMs: Int,
     result: @escaping FlutterResult
   ) {
     DispatchQueue.global(qos: .userInitiated).async {
       let outURL = URL(fileURLWithPath: outputPath)
       try? FileManager.default.removeItem(at: outURL)
 
-      guard let writer = try? AVAssetWriter(outputURL: outURL, fileType: .mp4) else {
+      var hasAudioSource = false
+      var sourceAudioURL: URL?
+      if let rawSrc = sourceVideoPath, !rawSrc.isEmpty {
+        let candidateURL: URL
+        if rawSrc.hasPrefix("file://"), let parsed = URL(string: rawSrc) {
+          candidateURL = parsed
+        } else {
+          candidateURL = URL(fileURLWithPath: rawSrc)
+        }
+        if FileManager.default.fileExists(atPath: candidateURL.path) {
+          let srcAsset = AVURLAsset(url: candidateURL)
+          if !srcAsset.tracks(withMediaType: .audio).isEmpty {
+            hasAudioSource = true
+            sourceAudioURL = candidateURL
+          }
+        }
+      }
+
+      let videoTargetURL = hasAudioSource
+        ? outURL.deletingLastPathComponent().appendingPathComponent("arcform_vo_\(UUID().uuidString).mp4")
+        : outURL
+      try? FileManager.default.removeItem(at: videoTargetURL)
+
+      guard let writer = try? AVAssetWriter(outputURL: videoTargetURL, fileType: .mp4) else {
         DispatchQueue.main.async {
           result(FlutterError(code: "WRITER_INIT_FAILED", message: "Could not initialize AVAssetWriter.", details: nil))
         }
@@ -296,10 +325,21 @@ final class VideoHighlightExporter {
       }
       sem.wait()
 
-      DispatchQueue.main.async {
-        if writer.status == .completed {
+      if writer.status == .completed {
+        if hasAudioSource, let srcURL = sourceAudioURL {
+          muxOriginalAudio(
+            videoURL: videoTargetURL,
+            sourceAudioURL: srcURL,
+            audioStartMs: audioStartMs,
+            outputURL: outURL
+          )
+        }
+        DispatchQueue.main.async {
           result(outputPath)
-        } else {
+        }
+      } else {
+        try? FileManager.default.removeItem(at: videoTargetURL)
+        DispatchQueue.main.async {
           result(FlutterError(
             code: "ENCODE_FAILED",
             message: writer.error?.localizedDescription ?? "MP4 encoding failed.",
@@ -307,6 +347,76 @@ final class VideoHighlightExporter {
           ))
         }
       }
+    }
+  }
+
+  private static func muxOriginalAudio(
+    videoURL: URL,
+    sourceAudioURL: URL,
+    audioStartMs: Int,
+    outputURL: URL
+  ) {
+    defer {
+      try? FileManager.default.removeItem(at: videoURL)
+    }
+
+    let videoAsset = AVURLAsset(url: videoURL)
+    let sourceAsset = AVURLAsset(url: sourceAudioURL)
+    let videoDuration = videoAsset.duration
+
+    guard
+      let videoTrack = videoAsset.tracks(withMediaType: .video).first,
+      let audioTrack = sourceAsset.tracks(withMediaType: .audio).first,
+      CMTimeGetSeconds(videoDuration) > 0
+    else {
+      try? FileManager.default.moveItem(at: videoURL, to: outputURL)
+      return
+    }
+
+    let composition = AVMutableComposition()
+    guard
+      let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+      let compAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else {
+      try? FileManager.default.moveItem(at: videoURL, to: outputURL)
+      return
+    }
+
+    do {
+      try compVideo.insertTimeRange(CMTimeRange(start: .zero, duration: videoDuration), of: videoTrack, at: .zero)
+      let startSec = max(0.0, Double(audioStartMs) / 1000.0)
+      let srcSec = CMTimeGetSeconds(sourceAsset.duration)
+      let clampedStart = min(startSec, max(0.0, srcSec - 0.1))
+      let audioDurSec = min(CMTimeGetSeconds(videoDuration), max(0.0, srcSec - clampedStart))
+      if audioDurSec > 0.05 {
+        let range = CMTimeRange(
+          start: CMTime(seconds: clampedStart, preferredTimescale: 600),
+          duration: CMTime(seconds: audioDurSec, preferredTimescale: 600)
+        )
+        try compAudio.insertTimeRange(range, of: audioTrack, at: .zero)
+      }
+    } catch {
+      try? FileManager.default.moveItem(at: videoURL, to: outputURL)
+      return
+    }
+
+    try? FileManager.default.removeItem(at: outputURL)
+    guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+      try? FileManager.default.moveItem(at: videoURL, to: outputURL)
+      return
+    }
+    exporter.outputURL = outputURL
+    exporter.outputFileType = .mp4
+
+    let exportSem = DispatchSemaphore(value: 0)
+    exporter.exportAsynchronously {
+      exportSem.signal()
+    }
+    exportSem.wait()
+
+    if exporter.status != .completed {
+      try? FileManager.default.removeItem(at: outputURL)
+      try? FileManager.default.moveItem(at: videoURL, to: outputURL)
     }
   }
 

@@ -207,6 +207,13 @@ class BallBlobDetector {
                 ? (((r - b) / max(1, r)) * 0.72).clamp(0.0, 0.72)
                 : 0.0);
 
+        // Warmth-change contrast: catches orange/brown balls passing in front
+        // of green trees or white/grey backboards during late descent.
+        final warmShift = (r - g) - (pr - pg);
+        final blueDrop = (r - b) - (pr - pb);
+        final isWarmContrastShift =
+            motion >= 14.0 && warmShift >= 14 && blueDrop >= 16 && r > 58;
+
         // Dark compact silhouette crossing a bright sky background.
         final isDarkAgainstSky =
             prevLuma > 120.0 && pb >= pr - 15 && (prevLuma - currLuma) > 28.0;
@@ -214,6 +221,8 @@ class BallBlobDetector {
         final double weight;
         if (orangeScore >= 0.20) {
           weight = (motion / 255.0) * (1.2 + orangeScore * 2.5);
+        } else if (isWarmContrastShift) {
+          weight = (motion / 255.0) * 2.2;
         } else if (isDarkAgainstSky) {
           weight = (motion / 255.0) * 1.9;
         } else if (motion >= 34.0) {
@@ -224,7 +233,10 @@ class BallBlobDetector {
 
         final cellIdx = gy * gridW + (x ~/ cellSize);
         cellEnergy[cellIdx] += weight;
-        cellOrange[cellIdx] += isDarkAgainstSky ? max(orangeScore, 0.45) : orangeScore;
+        final colorTag = isWarmContrastShift
+            ? max(orangeScore, 0.55)
+            : (isDarkAgainstSky ? max(orangeScore, 0.45) : orangeScore);
+        cellOrange[cellIdx] += colorTag;
         cellCount[cellIdx] += 1;
         cellSumX[cellIdx] += x * weight;
         cellSumY[cellIdx] += y * weight;
@@ -321,10 +333,11 @@ class BallBlobDetector {
   }
 }
 
-/// Pure-Dart RANSAC parabolic trajectory fitter anchored at the release hand.
+/// Pure-Dart RANSAC parabolic trajectory fitter with soft hand-anchor refinement
+/// and optional perspective quadratic term on `x(t)` for oblique rear angles.
 ///
 /// Image coordinates use `+Y` downward, so an upward launch has `vy < 0` and
-/// gravity acceleration `a = g/2 > 0` in `y(t) = y0 + vy * t + a * t^2`.
+/// gravity acceleration `a_y = g/2 > 0` in `y(t) = c_y + v_y * t + a_y * t^2`.
 class BallTrajectoryFitter {
   BallTrajectoryFitter._();
 
@@ -335,9 +348,9 @@ class BallTrajectoryFitter {
   static const double _minLaunchAngleDeg = 25.0;
   static const double _maxLaunchAngleDeg = 78.0;
 
-  /// Fits a smooth parabola anchored at `(releaseX, releaseY)` at [releaseTimestampMs]
-  /// from raw [detections]. Returns `null` when fewer than 3 physically valid
-  /// inliers agree on one trajectory.
+  /// Fits a smooth curve from raw [detections] using `(releaseX, releaseY)` at
+  /// [releaseTimestampMs] as a soft prior during refinement so a slight wrist
+  /// offset never levers into a large rim miss 1 second later.
   static BallArcTrajectory? fitFromDetections({
     required List<BallDetection> detections,
     required int releaseTimestampMs,
@@ -359,7 +372,7 @@ class BallTrajectoryFitter {
     final inlierThreshold = max(18.0, torsoLen * 0.14);
     final sqThreshold = inlierThreshold * inlierThreshold;
 
-    _ParabolaParams? bestParams;
+    _CurveParams? bestParams;
     var bestInliers = <BallDetection>[];
     var bestSse = double.infinity;
 
@@ -381,17 +394,24 @@ class BallTrajectoryFitter {
         final dy1 = d1.y - releaseY;
         final dy2 = d2.y - releaseY;
         final vy = (dy1 * t2 * t2 - dy2 * t1 * t1) / det;
-        final a = (t1 * dy2 - t2 * dy1) / det;
+        final ay = (t1 * dy2 - t2 * dy1) / det;
 
-        final candidate = _ParabolaParams(vx: vx, vy: vy, a: a);
-        if (!_isPhysicallyValid(candidate, sign)) continue;
+        final candidate = _CurveParams(
+          cx: releaseX,
+          vx: vx,
+          ax: 0.0,
+          cy: releaseY,
+          vy: vy,
+          ay: ay,
+        );
+        if (!_isPhysicallyValid(candidate, sign, 0.8)) continue;
 
         final inliers = <BallDetection>[];
         var sse = 0.0;
         for (final d in valid) {
           final t = (d.timestampMs - releaseTimestampMs) / 1000.0;
-          final px = releaseX + candidate.vx * t;
-          final py = releaseY + candidate.vy * t + candidate.a * t * t;
+          final px = candidate.xAt(t);
+          final py = candidate.yAt(t);
           final sqDist = (px - d.x) * (px - d.x) + (py - d.y) * (py - d.y);
           if (sqDist <= sqThreshold) {
             inliers.add(d);
@@ -410,26 +430,49 @@ class BallTrajectoryFitter {
 
     if (bestParams == null || bestInliers.length < 3) return null;
 
-    // Refine with closed-form least squares over all inliers.
-    final refined = _refineLeastSquares(
+    final maxDrift = max(45.0, torsoLen * 0.45);
+    final lastInlierT =
+        (bestInliers.last.timestampMs - releaseTimestampMs) / 1000.0;
+
+    // Soft-anchored weighted least-squares refinement with perspective ax when >=4 inliers.
+    _CurveParams? refined = _refineSoftAnchored(
       inliers: bestInliers,
       releaseTimestampMs: releaseTimestampMs,
       releaseX: releaseX,
       releaseY: releaseY,
+      anchorWeight: 0.35,
+      allowPerspectiveAx: bestInliers.length >= 4,
     );
-    final finalParams =
-        (refined != null && _isPhysicallyValid(refined, sign)) ? refined : bestParams;
+    if (refined != null) {
+      final drift = sqrt(
+        pow(refined.cx - releaseX, 2) + pow(refined.cy - releaseY, 2),
+      );
+      if (drift > maxDrift ||
+          !_isPhysicallyValid(refined, sign, max(0.6, lastInlierT))) {
+        refined = _refineSoftAnchored(
+          inliers: bestInliers,
+          releaseTimestampMs: releaseTimestampMs,
+          releaseX: releaseX,
+          releaseY: releaseY,
+          anchorWeight: 1.5,
+          allowPerspectiveAx: bestInliers.length >= 4,
+        );
+      }
+    }
+
+    final finalParams = (refined != null &&
+            _isPhysicallyValid(refined, sign, max(0.6, lastInlierT)))
+        ? refined
+        : bestParams;
 
     final launchAngleDeg = _launchAngleDeg(finalParams);
-    final lastInlierT =
-        (bestInliers.last.timestampMs - releaseTimestampMs) / 1000.0;
-    final apexT = max(0.08, -finalParams.vy / (2.0 * finalParams.a));
-    final maxFlightSec = min(1.35, max(lastInlierT + 0.35, apexT * 2.0));
+    final apexT = max(0.08, -finalParams.vy / (2.0 * finalParams.ay));
+    final maxFlightSec = (bestInliers.length >= 5 && lastInlierT > apexT)
+        ? min(1.45, lastInlierT + 0.18)
+        : min(1.35, max(lastInlierT + 0.32, apexT * 1.98));
 
     final points = _sampleCurve(
       releaseTimestampMs: releaseTimestampMs,
-      releaseX: releaseX,
-      releaseY: releaseY,
       params: finalParams,
       maxFlightSec: maxFlightSec,
       imageWidth: imageWidth,
@@ -437,17 +480,22 @@ class BallTrajectoryFitter {
     );
     if (points.length < 2) return null;
 
-    final clampedApexT = apexT.clamp(0.0, (points.last.timestampMs - releaseTimestampMs) / 1000.0);
+    final clampedApexT = apexT.clamp(
+      0.0,
+      (points.last.timestampMs - releaseTimestampMs) / 1000.0,
+    );
     final apexPoint = BallTrajectoryPoint(
       timestampMs: releaseTimestampMs + (clampedApexT * 1000.0).round(),
-      x: releaseX + finalParams.vx * clampedApexT,
-      y: releaseY + finalParams.vy * clampedApexT + finalParams.a * clampedApexT * clampedApexT,
+      x: finalParams.xAt(clampedApexT),
+      y: finalParams.yAt(clampedApexT),
     );
 
     final inlierRatio = bestInliers.length / max(1, valid.length);
     final meanConf =
-        bestInliers.fold<double>(0.0, (s, d) => s + d.confidence) / bestInliers.length;
-    final confidence = ((0.55 * inlierRatio) + (0.45 * meanConf)).clamp(0.35, 0.99);
+        bestInliers.fold<double>(0.0, (s, d) => s + d.confidence) /
+            bestInliers.length;
+    final confidence =
+        ((0.55 * inlierRatio) + (0.45 * meanConf)).clamp(0.35, 0.99);
 
     return BallArcTrajectory(
       releaseTimestampMs: releaseTimestampMs,
@@ -488,14 +536,18 @@ class BallTrajectoryFitter {
     final vxAbs = spanX / flightSec;
     final vx = sign * vxAbs;
     final vy = -vxAbs * tan(angleRad);
-    // Place apex around 48% of the rendered flight window so the arc crests cleanly in frame.
-    final a = -vy / (2.0 * 0.48 * flightSec);
+    final ay = -vy / (2.0 * 0.48 * flightSec);
 
-    final params = _ParabolaParams(vx: vx, vy: vy, a: a);
+    final params = _CurveParams(
+      cx: releaseX,
+      vx: vx,
+      ax: 0.0,
+      cy: releaseY,
+      vy: vy,
+      ay: ay,
+    );
     final points = _sampleCurve(
       releaseTimestampMs: releaseTimestampMs,
-      releaseX: releaseX,
-      releaseY: releaseY,
       params: params,
       maxFlightSec: flightSec,
       imageWidth: imageWidth,
@@ -532,59 +584,167 @@ class BallTrajectoryFitter {
     );
   }
 
-  static _ParabolaParams? _refineLeastSquares({
+  static _CurveParams? _refineSoftAnchored({
     required List<BallDetection> inliers,
     required int releaseTimestampMs,
     required double releaseX,
     required double releaseY,
+    required double anchorWeight,
+    required bool allowPerspectiveAx,
   }) {
-    var sumT2 = 0.0;
-    var sumT3 = 0.0;
-    var sumT4 = 0.0;
-    var sumTDx = 0.0;
-    var sumTDy = 0.0;
-    var sumT2Dy = 0.0;
+    final ts = <double>[0.0];
+    final xs = <double>[releaseX];
+    final ys = <double>[releaseY];
+    final ws = <double>[anchorWeight];
 
     for (final d in inliers) {
-      final t = (d.timestampMs - releaseTimestampMs) / 1000.0;
-      final t2 = t * t;
-      final dx = d.x - releaseX;
-      final dy = d.y - releaseY;
-      sumT2 += t2;
-      sumT3 += t2 * t;
-      sumT4 += t2 * t2;
-      sumTDx += t * dx;
-      sumTDy += t * dy;
-      sumT2Dy += t2 * dy;
+      ts.add((d.timestampMs - releaseTimestampMs) / 1000.0);
+      xs.add(d.x);
+      ys.add(d.y);
+      ws.add(1.0);
     }
 
-    if (sumT2 <= 1e-9) return null;
-    final det = sumT2 * sumT4 - sumT3 * sumT3;
-    if (det.abs() <= 1e-9) return null;
+    final ySol = _solveWeightedQuadratic(ts, ys, ws, ridgeAccel: 0.0);
+    if (ySol == null) return null;
 
-    final vx = sumTDx / sumT2;
-    final vy = (sumT4 * sumTDy - sumT3 * sumT2Dy) / det;
-    final a = (sumT2 * sumT2Dy - sumT3 * sumTDy) / det;
-    return _ParabolaParams(vx: vx, vy: vy, a: a);
+    if (allowPerspectiveAx) {
+      final xSol = _solveWeightedQuadratic(ts, xs, ws, ridgeAccel: 0.015);
+      if (xSol == null) return null;
+      return _CurveParams(
+        cx: xSol[0],
+        vx: xSol[1],
+        ax: xSol[2],
+        cy: ySol[0],
+        vy: ySol[1],
+        ay: ySol[2],
+      );
+    }
+
+    final xLin = _solveWeightedLinear(ts, xs, ws);
+    if (xLin == null) return null;
+    return _CurveParams(
+      cx: xLin[0],
+      vx: xLin[1],
+      ax: 0.0,
+      cy: ySol[0],
+      vy: ySol[1],
+      ay: ySol[2],
+    );
   }
 
-  static bool _isPhysicallyValid(_ParabolaParams p, double facingSign) {
-    if (facingSign >= 0 && p.vx < _minVxPxPerSec) return false;
-    if (facingSign < 0 && p.vx > -_minVxPxPerSec) return false;
+  static List<double>? _solveWeightedLinear(
+    List<double> ts,
+    List<double> vals,
+    List<double> ws,
+  ) {
+    var s0 = 0.0, s1 = 0.0, s2 = 0.0;
+    var b0 = 0.0, b1 = 0.0;
+    for (var i = 0; i < ts.length; i++) {
+      final t = ts[i];
+      final w = ws[i];
+      final v = vals[i];
+      s0 += w;
+      s1 += w * t;
+      s2 += w * t * t;
+      b0 += w * v;
+      b1 += w * t * v;
+    }
+    final det = s0 * s2 - s1 * s1;
+    if (det.abs() <= 1e-10) return null;
+    return [
+      (s2 * b0 - s1 * b1) / det,
+      (s0 * b1 - s1 * b0) / det,
+    ];
+  }
+
+  static List<double>? _solveWeightedQuadratic(
+    List<double> ts,
+    List<double> vals,
+    List<double> ws, {
+    required double ridgeAccel,
+  }) {
+    var s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0, s4 = 0.0;
+    var b0 = 0.0, b1 = 0.0, b2 = 0.0;
+    for (var i = 0; i < ts.length; i++) {
+      final t = ts[i];
+      final t2 = t * t;
+      final w = ws[i];
+      final v = vals[i];
+      s0 += w;
+      s1 += w * t;
+      s2 += w * t2;
+      s3 += w * t2 * t;
+      s4 += w * t2 * t2;
+      b0 += w * v;
+      b1 += w * t * v;
+      b2 += w * t2 * v;
+    }
+    s4 += ridgeAccel;
+
+    final mat = <List<double>>[
+      [s0, s1, s2, b0],
+      [s1, s2, s3, b1],
+      [s2, s3, s4, b2],
+    ];
+
+    // Gaussian elimination with partial pivoting.
+    for (var col = 0; col < 3; col++) {
+      var pivotRow = col;
+      var maxAbs = mat[col][col].abs();
+      for (var r = col + 1; r < 3; r++) {
+        final v = mat[r][col].abs();
+        if (v > maxAbs) {
+          maxAbs = v;
+          pivotRow = r;
+        }
+      }
+      if (maxAbs < 1e-10) return null;
+      if (pivotRow != col) {
+        final tmp = mat[col];
+        mat[col] = mat[pivotRow];
+        mat[pivotRow] = tmp;
+      }
+      final pivot = mat[col][col];
+      for (var r = col + 1; r < 3; r++) {
+        final factor = mat[r][col] / pivot;
+        for (var c = col; c < 4; c++) {
+          mat[r][c] -= factor * mat[col][c];
+        }
+      }
+    }
+
+    final x = List<double>.filled(3, 0.0);
+    for (var r = 2; r >= 0; r--) {
+      var rhs = mat[r][3];
+      for (var c = r + 1; c < 3; c++) {
+        rhs -= mat[r][c] * x[c];
+      }
+      if (mat[r][r].abs() < 1e-10) return null;
+      x[r] = rhs / mat[r][r];
+    }
+    return x;
+  }
+
+  static bool _isPhysicallyValid(
+    _CurveParams p,
+    double facingSign,
+    double checkEndSec,
+  ) {
+    final endVx = p.vx + 2.0 * p.ax * checkEndSec;
+    if (facingSign >= 0 && (p.vx < _minVxPxPerSec || endVx < 0)) return false;
+    if (facingSign < 0 && (p.vx > -_minVxPxPerSec || endVx > 0)) return false;
     if (p.vy >= _minUpwardVy) return false;
-    if (p.a < _minGravityTerm || p.a > _maxGravityTerm) return false;
+    if (p.ay < _minGravityTerm || p.ay > _maxGravityTerm) return false;
     final angle = _launchAngleDeg(p);
     return angle >= _minLaunchAngleDeg && angle <= _maxLaunchAngleDeg;
   }
 
-  static double _launchAngleDeg(_ParabolaParams p) =>
+  static double _launchAngleDeg(_CurveParams p) =>
       atan2(-p.vy, p.vx.abs()) * 180.0 / pi;
 
   static List<BallTrajectoryPoint> _sampleCurve({
     required int releaseTimestampMs,
-    required double releaseX,
-    required double releaseY,
-    required _ParabolaParams params,
+    required _CurveParams params,
     required double maxFlightSec,
     required double imageWidth,
     required double imageHeight,
@@ -600,8 +760,8 @@ class BallTrajectoryFitter {
 
     for (var ms = 0; ms <= maxMs; ms += stepMs) {
       final t = ms / 1000.0;
-      final x = releaseX + params.vx * t;
-      final y = releaseY + params.vy * t + params.a * t * t;
+      final x = params.xAt(t);
+      final y = params.yAt(t);
       if (ms > 0 && (x < minX || x > maxX || y < minY || y > maxY)) {
         break;
       }
@@ -618,14 +778,23 @@ class BallTrajectoryFitter {
   }
 }
 
-class _ParabolaParams {
+class _CurveParams {
+  final double cx;
   final double vx;
+  final double ax;
+  final double cy;
   final double vy;
-  final double a;
+  final double ay;
 
-  const _ParabolaParams({
+  const _CurveParams({
+    required this.cx,
     required this.vx,
+    required this.ax,
+    required this.cy,
     required this.vy,
-    required this.a,
+    required this.ay,
   });
+
+  double xAt(double t) => cx + vx * t + ax * t * t;
+  double yAt(double t) => cy + vy * t + ay * t * t;
 }

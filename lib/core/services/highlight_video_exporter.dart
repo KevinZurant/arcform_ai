@@ -17,6 +17,7 @@ import '../geometry/pose_sequence_smoother.dart';
 import '../geometry/pro_archetype_matcher.dart';
 import '../geometry/pro_ghost_generator.dart';
 import '../geometry/shot_phase_detector.dart';
+import '../geometry/smart_frame_cropper.dart';
 import '../models/reel_theme.dart';
 import '../models/shooting_hand.dart';
 import '../models/shot_analysis.dart';
@@ -54,6 +55,7 @@ class HighlightVideoExporter {
     required String liveLabel,
     bool includeArc = true,
     bool includeSwishBadge = false,
+    bool includeAudio = true,
     bool highDefinition = false,
     ReelVisualTheme theme = ReelVisualTheme.broadcastOrange,
     BallArcTrajectory? ballArc,
@@ -165,6 +167,11 @@ class HighlightVideoExporter {
       final compositedPaths = <String>[];
       final repeatCounts = <int>[];
       const logicalSize = Size(_logicalWidth, _logicalHeight);
+      final windowedFrames = <PoseFrame>[
+        for (final idx in windowIndices) frames[idx],
+      ];
+      SmartViewportTransform? viewport;
+      var useCover = false;
       final swishStartTs = resolvedArc != null
           ? resolvedArc.apexPoint.timestampMs + 180
           : frames[max(metrics.followThroughIndex, endIdx - 4)
@@ -179,6 +186,22 @@ class HighlightVideoExporter {
         final bgPath = bgMap[frameIdx];
         if (bgPath != null) {
           bgImage = await _decodeUiImage(bgPath);
+        }
+
+        if (viewport == null && bgImage != null) {
+          final srcW = bgImage.width.toDouble();
+          final srcH = bgImage.height.toDouble();
+          useCover = srcH >= srcW * 0.85;
+          viewport = SmartFrameCropper.compute(
+            frames: windowedFrames,
+            ballArc: includeArc ? resolvedArc : null,
+            srcWidth: srcW,
+            srcHeight: srcH,
+            dstWidth: logicalSize.width,
+            dstHeight: logicalSize.height,
+            torsoLen: proportions.torsoLen,
+            useCover: useCover,
+          );
         }
 
         final isSet = (frameIdx - metrics.setPointIndex).abs() <= 1;
@@ -224,6 +247,8 @@ class HighlightVideoExporter {
             proGhost: ghost,
             includeGhost: includeGhost,
             includeWatermark: includeWatermark,
+            viewport: viewport,
+            useCover: useCover,
             ballArc: resolvedArc,
             includeArc: includeArc,
             includeSwishBadge: includeSwishBadge,
@@ -300,6 +325,9 @@ class HighlightVideoExporter {
           'width': outWidth,
           'height': outHeight,
           'fps': exportFps,
+          'sourceVideoPath':
+              (hasRealVideo && includeAudio) ? videoPath : null,
+          'audioStartMs': frames[startIdx].timestampMs,
         },
       );
 
@@ -356,6 +384,8 @@ class HighlightVideoExporter {
     required ProGhostOverlayData? proGhost,
     required bool includeGhost,
     required bool includeWatermark,
+    SmartViewportTransform? viewport,
+    bool useCover = false,
     BallArcTrajectory? ballArc,
     bool includeArc = true,
     bool includeSwishBadge = false,
@@ -386,23 +416,28 @@ class HighlightVideoExporter {
       Paint()..color = bgColor,
     );
 
-    // 2. Full-bleed edge-to-edge video stage (portrait/near-square clips use cover fit)
+    // 2. Full-bleed edge-to-edge video stage with smart shooter/arc framing
     final fullRect = Offset.zero & logicalSize;
-    var useCover = false;
+    final resolvedUseCover = bgImage != null ? useCover : false;
+    SmartViewportTransform? resolvedViewport = viewport;
     if (bgImage != null) {
       final srcW = bgImage.width.toDouble();
       final srcH = bgImage.height.toDouble();
-      useCover = srcH >= srcW * 0.85;
-      final scale = useCover
-          ? max(logicalSize.width / srcW, logicalSize.height / srcH)
-          : min(logicalSize.width / srcW, logicalSize.height / srcH);
-      final drawW = srcW * scale;
-      final drawH = srcH * scale;
+      resolvedViewport ??= SmartFrameCropper.compute(
+        frames: [poseFrame],
+        ballArc: includeArc ? ballArc : null,
+        srcWidth: srcW,
+        srcHeight: srcH,
+        dstWidth: logicalSize.width,
+        dstHeight: logicalSize.height,
+        torsoLen: 140.0,
+        useCover: resolvedUseCover,
+      );
       final dst = Rect.fromLTWH(
-        (logicalSize.width - drawW) / 2,
-        (logicalSize.height - drawH) / 2,
-        drawW,
-        drawH,
+        resolvedViewport.offsetX,
+        resolvedViewport.offsetY,
+        srcW * resolvedViewport.scale,
+        srcH * resolvedViewport.scale,
       );
       canvas.save();
       canvas.clipRect(fullRect);
@@ -430,7 +465,7 @@ class HighlightVideoExporter {
       );
     }
 
-    // Draw skeleton, ghost & glowing shot arc pixel-aligned with the full-bleed stage
+    // Draw skeleton, ghost & glowing shot arc pixel-aligned with the smart-zoomed stage
     final painter = PoseHudPainter(
       frame: poseFrame,
       shootingHand: analysis.shootingHand,
@@ -446,7 +481,10 @@ class HighlightVideoExporter {
       showArc: includeArc && ballArc != null,
       arcDisplayTimestampMs: arcDisplayTimestampMs,
       arcColors: arcPalette,
-      coverFit: useCover,
+      coverFit: resolvedUseCover,
+      customScale: resolvedViewport?.scale,
+      customOffsetX: resolvedViewport?.offsetX,
+      customOffsetY: resolvedViewport?.offsetY,
       topBadgeOffsetY: 74.0,
       ghostPillTopRight: true,
       showGhostPill: showGhostPill,

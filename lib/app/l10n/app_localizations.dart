@@ -238,6 +238,11 @@ class AppLocalizations {
         'Celebration stamp after follow-through & on end-card',
         '球进后与结尾战绩卡展示高光命中印章',
       );
+  String get includeAudioLabel => _t('Keep Original Audio', '保留原视频环境音');
+  String get includeAudioSub => _t(
+        'Retain court sound and swish audio in exported MP4',
+        '保留球场原声与清脆刷网声',
+      );
   String get highArcLabel => _t('HIGH ARC', '高弧线');
   String get watermarkIncludedNote => _t(
         'Free export: 540p with subtle ArcForm watermark.',
