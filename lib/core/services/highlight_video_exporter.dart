@@ -165,6 +165,11 @@ class HighlightVideoExporter {
       final compositedPaths = <String>[];
       final repeatCounts = <int>[];
       const logicalSize = Size(_logicalWidth, _logicalHeight);
+      final swishStartTs = resolvedArc != null
+          ? resolvedArc.apexPoint.timestampMs + 180
+          : frames[max(metrics.followThroughIndex, endIdx - 4)
+                  .clamp(0, frames.length - 1)]
+              .timestampMs;
 
       for (var i = 0; i < windowIndices.length; i++) {
         final frameIdx = windowIndices[i];
@@ -222,8 +227,9 @@ class HighlightVideoExporter {
             ballArc: resolvedArc,
             includeArc: includeArc,
             includeSwishBadge: includeSwishBadge,
-            showSwishStamp:
-                includeSwishBadge && frameIdx >= metrics.followThroughIndex,
+            showSwishStamp: includeSwishBadge &&
+                (poseFrame.timestampMs >= swishStartTs ||
+                    i >= windowIndices.length - 4),
             showGhostPill: isSet || isReleaseBand || isFt,
             isReleaseSpotlight: isRelease,
             arcDisplayTimestampMs: resolvedArc == null
@@ -751,15 +757,17 @@ class HighlightVideoExporter {
     );
 
     if (includeSwishBadge) {
-      _drawSwishStamp(canvas, centerX: logicalSize.width / 2, topY: 550);
+      _drawSwishStamp(canvas, centerX: logicalSize.width / 2, topY: 554);
     }
 
-    // 4-column metric card
+    // 4-column metric card (shifted slightly down when SWISH stamp is shown for clean breathing room)
     final m = analysis.metrics;
     final kneeStr =
         m.kneeBendAngle != null ? '${m.kneeBendAngle!.toStringAsFixed(0)}°' : '--';
+    final cardTop = includeSwishBadge ? 604.0 : 586.0;
+    final metricTextTop = cardTop + 30.0;
     final cardRect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(28, 586, 488, 114),
+      Rect.fromLTWH(28, cardTop, 488, 114),
       const Radius.circular(22),
     );
     canvas.drawRRect(cardRect, Paint()..color = surfaceColor);
@@ -773,7 +781,7 @@ class HighlightVideoExporter {
     _drawMetricColumn(
       canvas,
       centerX: 90,
-      topY: 616,
+      topY: metricTextTop,
       label: 'SET',
       value: '${m.setElbowAngle.toStringAsFixed(0)}°',
       color: primaryColor,
@@ -781,7 +789,7 @@ class HighlightVideoExporter {
     _drawMetricColumn(
       canvas,
       centerX: 211,
-      topY: 616,
+      topY: metricTextTop,
       label: 'RELEASE',
       value: '${m.releaseExtensionAngle.toStringAsFixed(0)}°',
       color: secondaryColor,
@@ -789,7 +797,7 @@ class HighlightVideoExporter {
     _drawMetricColumn(
       canvas,
       centerX: 332,
-      topY: 616,
+      topY: metricTextTop,
       label: 'KNEE',
       value: kneeStr,
       color: AppColors.amber,
@@ -797,7 +805,7 @@ class HighlightVideoExporter {
     _drawMetricColumn(
       canvas,
       centerX: 454,
-      topY: 616,
+      topY: metricTextTop,
       label: ballArc != null && ballArc.isEstimated ? 'EST. ARC' : 'ARC',
       value: ballArc != null ? ballArc.arcMetricValue(isZh: isZh) : '--',
       color: theme.arcColorHexes.length >= 2
@@ -807,8 +815,9 @@ class HighlightVideoExporter {
 
     // #1 Unlock Tip card
     if (unlockTipText != null && unlockTipText.isNotEmpty) {
+      final tipTop = includeSwishBadge ? 744.0 : 728.0;
       final tipRect = RRect.fromRectAndRadius(
-        const Rect.fromLTWH(28, 728, 488, 110),
+        Rect.fromLTWH(28, tipTop, 488, 110),
         const Radius.circular(20),
       );
       canvas.drawRRect(
@@ -826,7 +835,7 @@ class HighlightVideoExporter {
         canvas,
         isZh ? '⚡ 头号突破建议' : '⚡ #1 UNLOCK TO LEVEL UP',
         centerX: logicalSize.width / 2,
-        topY: 746,
+        topY: tipTop + 18.0,
         style: TextStyle(
           color: primaryColor,
           fontSize: 12,
@@ -849,7 +858,10 @@ class HighlightVideoExporter {
         ellipsis: '…',
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: 440);
-      tipTp.paint(canvas, Offset(logicalSize.width / 2 - tipTp.width / 2, 776));
+      tipTp.paint(
+        canvas,
+        Offset(logicalSize.width / 2 - tipTp.width / 2, tipTop + 48.0),
+      );
     }
 
     if (includeWatermark) {

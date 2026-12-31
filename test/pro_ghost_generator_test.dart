@@ -262,5 +262,40 @@ void main() {
       expect(fixedElbow.y, closeTo(450.0, 2.0));
       expect(fixedWrist.y, closeTo(405.0, 2.0));
     });
+
+    test('clamps 1-frame torso+arm upward spike back onto smooth path', () {
+      PoseFrame makeValid(int ts) => PoseFrame(
+            timestampMs: ts,
+            imageWidth: 720,
+            imageHeight: 1280,
+            landmarks: const {
+              PoseLandmarkId.rightHip: PosePoint(x: 360, y: 620),
+              PoseLandmarkId.rightShoulder: PosePoint(x: 360, y: 500), // torso = 120px
+              PoseLandmarkId.rightElbow: PosePoint(x: 360, y: 450),
+              PoseLandmarkId.rightWrist: PosePoint(x: 360, y: 405),
+            },
+          );
+
+      final smoothed = PoseSequenceSmoother.fillShortGaps([
+        makeValid(0),
+        const PoseFrame(
+          timestampMs: 50,
+          imageWidth: 720,
+          imageHeight: 1280,
+          landmarks: {
+            PoseLandmarkId.rightHip: PosePoint(x: 360, y: 620),
+            // Entire upper body jumps up by 120px (torso stretched 2x -> 240px)
+            PoseLandmarkId.rightShoulder: PosePoint(x: 360, y: 380),
+            PoseLandmarkId.rightElbow: PosePoint(x: 360, y: 330),
+            PoseLandmarkId.rightWrist: PosePoint(x: 360, y: 285),
+          },
+        ),
+        makeValid(100),
+      ]);
+
+      expect(smoothed[1][PoseLandmarkId.rightShoulder]!.y, closeTo(500.0, 2.0));
+      expect(smoothed[1][PoseLandmarkId.rightElbow]!.y, closeTo(450.0, 2.0));
+      expect(smoothed[1][PoseLandmarkId.rightWrist]!.y, closeTo(405.0, 2.0));
+    });
   });
 }

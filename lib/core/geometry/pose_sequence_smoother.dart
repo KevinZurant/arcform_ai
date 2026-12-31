@@ -166,8 +166,21 @@ class PoseSequenceSmoother {
       }
     }
 
-    // Pass 2: limb-length ceiling clamp (proximal -> distal ordering)
+    // Pass 2: limb & torso stretch ceiling clamp (proximal -> distal ordering)
+    final torsoMed = _medianTorsoLength(result, visibilityThreshold);
     final limbSpecs = <_LimbSpec>[
+      _LimbSpec(
+        PoseLandmarkId.rightHip,
+        PoseLandmarkId.rightShoulder,
+        torsoMed,
+        maxStretchRatio: 1.45,
+      ),
+      _LimbSpec(
+        PoseLandmarkId.leftHip,
+        PoseLandmarkId.leftShoulder,
+        torsoMed,
+        maxStretchRatio: 1.45,
+      ),
       _LimbSpec(
         PoseLandmarkId.rightShoulder,
         PoseLandmarkId.rightElbow,
@@ -290,7 +303,7 @@ class PoseSequenceSmoother {
         }
 
         final len = _dist(p!, d!);
-        if (len <= med * maxLimbStretchRatio) continue;
+        if (len <= med * (spec.maxStretchRatio ?? maxLimbStretchRatio)) continue;
 
         final prevD = prev[spec.distal];
         final nextD = next[spec.distal];
@@ -395,6 +408,12 @@ class _LimbSpec {
   final PoseLandmarkId proximal;
   final PoseLandmarkId distal;
   final double? medianLen;
+  final double? maxStretchRatio;
 
-  const _LimbSpec(this.proximal, this.distal, this.medianLen);
+  const _LimbSpec(
+    this.proximal,
+    this.distal,
+    this.medianLen, {
+    this.maxStretchRatio,
+  });
 }
