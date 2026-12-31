@@ -1,10 +1,12 @@
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
+import '../geometry/ball_trajectory_fitter.dart';
 import '../geometry/pose_point.dart';
 import '../geometry/pose_sequence_smoother.dart';
 import '../geometry/shot_phase_detector.dart';
 import '../models/shooting_hand.dart';
 import '../models/shot_metrics.dart';
+import 'ball_trajectory_tracker.dart';
 import 'video_frame_extractor.dart';
 
 /// Result returned after scanning all extracted frames with ML Kit.
@@ -12,11 +14,13 @@ class SequenceAnalysisResult {
   final List<PoseFrame> frames;
   final ShotMetrics metrics;
   final List<String> keyframeImagePaths;
+  final BallArcTrajectory? ballArc;
 
   const SequenceAnalysisResult({
     required this.frames,
     required this.metrics,
     required this.keyframeImagePaths,
+    this.ballArc,
   });
 }
 
@@ -24,9 +28,14 @@ class SequenceAnalysisResult {
 /// and feeds the resulting sequence into [ShotPhaseDetector].
 class PoseSequenceAnalyzer {
   final VideoFrameExtractor _frameExtractor;
+  final BallTrajectoryTracker _ballTracker;
 
-  PoseSequenceAnalyzer({VideoFrameExtractor? frameExtractor})
-      : _frameExtractor = frameExtractor ?? const MethodChannelVideoFrameExtractor();
+  PoseSequenceAnalyzer({
+    VideoFrameExtractor? frameExtractor,
+    BallTrajectoryTracker? ballTracker,
+  })  : _frameExtractor =
+            frameExtractor ?? const MethodChannelVideoFrameExtractor(),
+        _ballTracker = ballTracker ?? const BallTrajectoryTracker();
 
   Future<SequenceAnalysisResult> analyzeVideo({
     required String videoPath,
@@ -90,6 +99,13 @@ class PoseSequenceAnalyzer {
       );
     }
 
+    final ballArc = await _ballTracker.trackFromExtractedFrames(
+      extractedFrames: extracted,
+      poseFrames: smoothedFrames,
+      metrics: metrics,
+      hand: hand,
+    );
+
     final keyframes = <String>[
       if (metrics.setPointIndex < extracted.length)
         extracted[metrics.setPointIndex].path,
@@ -103,6 +119,7 @@ class PoseSequenceAnalyzer {
       frames: smoothedFrames,
       metrics: metrics,
       keyframeImagePaths: keyframes,
+      ballArc: ballArc,
     );
   }
 

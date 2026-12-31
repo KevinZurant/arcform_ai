@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -9,10 +8,14 @@ import 'package:video_player/video_player.dart';
 
 import '../../app/l10n/app_localizations.dart';
 import '../../app/theme.dart';
+import '../../core/geometry/ball_trajectory_fitter.dart';
+import '../../core/geometry/geometry_math.dart';
 import '../../core/geometry/pose_point.dart';
 import '../../core/geometry/pose_sequence_smoother.dart';
+import '../../core/geometry/pro_archetype_matcher.dart';
 import '../../core/geometry/pro_ghost_generator.dart';
 import '../../core/geometry/shot_phase_detector.dart';
+import '../../core/models/shooting_hand.dart';
 import '../../core/models/shot_analysis.dart';
 import '../../core/services/analysis_repository.dart';
 import '../../core/services/monetization_service.dart';
@@ -38,6 +41,9 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
   ShotAnalysis? _analysis;
   List<PoseFrame> _smoothedFrames = const [];
   ShooterProportions? _proportions;
+  ArchetypeMatchReport? _matchReport;
+  ProShootingArchetype? _selectedArchetype;
+  BallArcTrajectory? _activeBallArc;
   ShotWindow _shotWindow = const ShotWindow(startIndex: 0, endIndex: 0);
   bool _loopShotOnly = false;
   bool _loading = true;
@@ -45,6 +51,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
   double _speed = 0.5;
   bool _showHud = true;
   bool _showGhost = false;
+  bool _showArc = true;
   int _facingSign = 1;
   bool _isPlaying = false;
 
@@ -88,6 +95,12 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       _smoothedFrames,
       shot.shootingHand,
     );
+    _matchReport = ProArchetypeMatcher.match(
+      metrics: shot.metrics,
+      frames: _smoothedFrames,
+      hand: shot.shootingHand,
+    );
+    _selectedArchetype = _matchReport!.topMatch.archetype;
     _frameIndex = shot.metrics.releaseIndex.clamp(
       0,
       _smoothedFrames.isEmpty ? 0 : _smoothedFrames.length - 1,
@@ -97,6 +110,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       shot.metrics.releaseIndex,
       shot.shootingHand,
     );
+    _activeBallArc = shot.ballArc ?? _buildFallbackArc(shot);
 
     final videoPath = shot.videoPath;
     if (!kIsWeb && !shot.isDemo && videoPath != null && File(videoPath).existsSync()) {
@@ -333,7 +347,30 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     });
   }
 
+  BallArcTrajectory? _buildFallbackArc(ShotAnalysis shot) {
+    if (_smoothedFrames.isEmpty) return null;
+    final relIdx = shot.metrics.releaseIndex.clamp(0, _smoothedFrames.length - 1);
+    final relFrame = _smoothedFrames[relIdx];
+    final isRight = shot.shootingHand == ShootingHand.right;
+    final wrist = relFrame[
+        isRight ? PoseLandmarkId.rightWrist : PoseLandmarkId.leftWrist];
+    if (!GeometryMath.isVisible(wrist)) return null;
+    final sign = _facingSign >= 0 ? 1.0 : -1.0;
+    final torsoLen = _proportions?.torsoLen ?? 180.0;
+    return BallTrajectoryFitter.buildEstimatedFallback(
+      metrics: shot.metrics,
+      releaseTimestampMs: relFrame.timestampMs,
+      releaseX: wrist!.x + sign * torsoLen * 0.08,
+      releaseY: wrist.y - torsoLen * 0.14,
+      imageWidth: relFrame.imageWidth <= 0 ? 720.0 : relFrame.imageWidth,
+      imageHeight: relFrame.imageHeight <= 0 ? 1280.0 : relFrame.imageHeight,
+      facingSign: _facingSign,
+      torsoLen: torsoLen,
+    );
+  }
+
   void _openShareSheet(ShotAnalysis shot) {
+    final selectedMatch = _selectedMatchResult();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -341,11 +378,17 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => ShareCardSheet(analysis: shot),
+      builder: (_) => ShareCardSheet(
+        analysis: shot,
+        archetypeMatch: selectedMatch,
+        ballArc: _activeBallArc,
+      ),
     );
   }
 
   void _openVideoExportSheet(ShotAnalysis shot) {
+    final selectedMatch = _selectedMatchResult();
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -356,8 +399,20 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       builder: (_) => VideoExportSheet(
         analysis: shot,
         initialIncludeGhost: _showGhost,
+        initialIncludeArc: _showArc,
+        archetype: selectedMatch?.archetype,
+        matchPercent: selectedMatch?.similarityPercent,
+        unlockTipText: selectedMatch?.unlockTip.tip(l10n.isZh),
+        ballArc: _activeBallArc,
       ),
     );
+  }
+
+  ArchetypeMatchResult? _selectedMatchResult() {
+    final report = _matchReport;
+    if (report == null) return null;
+    final selected = _selectedArchetype;
+    return selected == null ? report.topMatch : report.byId(selected.id);
   }
 
   @override
@@ -391,7 +446,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
       );
     }
 
-    final isLocked = !shot.isDemo && !monetization.isPro;
+    final canCompare = context.watch<HomeViewModel>().analyses.length >= 2;
 
     return Scaffold(
       appBar: AppBar(
@@ -400,6 +455,18 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
         ),
         actions: [
+          if (canCompare)
+            IconButton(
+              onPressed: () {
+                if (!shot.isDemo && !monetization.isPro) {
+                  context.push('/paywall');
+                  return;
+                }
+                context.push('/compare?rightId=${shot.id}');
+              },
+              icon: const Icon(Icons.compare_rounded),
+              tooltip: l10n.compareButton,
+            ),
           IconButton(
             onPressed: () => _openShareSheet(shot),
             icon: const Icon(Icons.ios_share_rounded),
@@ -417,7 +484,16 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
           _buildHudStage(l10n, shot),
           const SizedBox(height: 12),
           _buildPlaybackControls(l10n, shot),
-          const SizedBox(height: 20),
+          if (_matchReport != null) ...[
+            const SizedBox(height: 16),
+            _buildArchetypeHeroCard(
+              l10n,
+              shot,
+              _matchReport!,
+              canSwitchAll: shot.isDemo || monetization.isPro,
+            ),
+          ],
+          const SizedBox(height: 16),
           _buildReportHeader(l10n, shot),
           const SizedBox(height: 16),
           _buildMetricsGrid(l10n, shot),
@@ -429,18 +505,14 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
             accent: AppColors.accent,
           ),
           const SizedBox(height: 12),
-          if (isLocked)
-            _buildLockedCoachingTeaser(l10n, shot)
-          else ...[
-            _buildListCard(
-              title: l10n.fixesTitle,
-              items: shot.report.improvements,
-              icon: Icons.trending_up_rounded,
-              accent: AppColors.primary,
-            ),
-            const SizedBox(height: 12),
-            _buildDrillsCard(l10n, shot),
-          ],
+          _buildListCard(
+            title: l10n.fixesTitle,
+            items: shot.report.improvements,
+            icon: Icons.trending_up_rounded,
+            accent: AppColors.primary,
+          ),
+          const SizedBox(height: 12),
+          _buildDrillsCard(l10n, shot),
           const SizedBox(height: 16),
           _buildResultToggle(l10n, shot),
           const SizedBox(height: 12),
@@ -479,93 +551,6 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     );
   }
 
-  Widget _buildLockedCoachingTeaser(AppLocalizations l10n, ShotAnalysis shot) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Stack(
-        children: [
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 5.5, sigmaY: 5.5),
-            child: IgnorePointer(
-              child: Column(
-                children: [
-                  _buildListCard(
-                    title: l10n.fixesTitle,
-                    items: shot.report.improvements,
-                    icon: Icons.trending_up_rounded,
-                    accent: AppColors.primary,
-                  ),
-                  const SizedBox(height: 12),
-                  _buildDrillsCard(l10n, shot),
-                ],
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: AppColors.background.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: AppColors.primary.withValues(alpha: 0.55),
-                  width: 1.4,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.primary.withValues(alpha: 0.18),
-                      border: Border.all(
-                        color: AppColors.primary.withValues(alpha: 0.6),
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.lock_rounded,
-                      color: AppColors.primary,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    l10n.lockedFixesTitle,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    l10n.lockedFixesBody,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12.5,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  ElevatedButton.icon(
-                    onPressed: () => context.push('/paywall'),
-                    icon: const Icon(Icons.workspace_premium_rounded, size: 18),
-                    label: Text(l10n.unlockWithTrial),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildHudStage(AppLocalizations l10n, ShotAnalysis shot) {
     final frames = _smoothedFrames.isNotEmpty ? _smoothedFrames : shot.frames;
     final currentFrame = frames.isNotEmpty
@@ -574,6 +559,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
     final hasVideo = _videoController != null &&
         _videoController!.value.isInitialized;
     final inShotWindow = _isInShotWindow(_frameIndex);
+    final selectedArch = _selectedArchetype;
     final ghost = (currentFrame != null && _showGhost && inShotWindow)
         ? ProGhostGenerator.buildForFrame(
             userFrame: currentFrame,
@@ -582,8 +568,12 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
             hand: shot.shootingHand,
             facingSign: _facingSign,
             proportions: _proportions,
+            archetype: selectedArch,
+            archetypeLabel: selectedArch?.shortLabel(l10n.isZh),
           )
         : null;
+    final activeGhostColor =
+        Color(selectedArch?.accentColorHex ?? 0xFF38BDF8);
 
     return AspectRatio(
       aspectRatio: 9 / 12,
@@ -618,6 +608,8 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                     phaseColor: _phaseColor(shot),
                     proGhost: ghost,
                     showGhost: _showGhost && inShotWindow && ghost != null,
+                    ballArc: _activeBallArc,
+                    showArc: _showArc && inShotWindow,
                     isActiveShotWindow: inShotWindow,
                   ),
                 ),
@@ -627,6 +619,36 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    GestureDetector(
+                      onTap: () => setState(() => _showArc = !_showArc),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: _showArc
+                                ? const Color(0xFFFBBF24)
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          _showArc ? l10n.arcOn : l10n.arcOff,
+                          style: TextStyle(
+                            color: _showArc
+                                ? const Color(0xFFFBBF24)
+                                : AppColors.textSecondary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     GestureDetector(
                       onTap: () => setState(() => _showGhost = !_showGhost),
                       child: Container(
@@ -639,7 +661,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                           borderRadius: BorderRadius.circular(99),
                           border: Border.all(
                             color: _showGhost
-                                ? const Color(0xFF38BDF8)
+                                ? activeGhostColor
                                 : AppColors.border,
                           ),
                         ),
@@ -647,7 +669,7 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                           _showGhost ? l10n.ghostOn : l10n.ghostOff,
                           style: TextStyle(
                             color: _showGhost
-                                ? const Color(0xFF38BDF8)
+                                ? activeGhostColor
                                 : AppColors.textSecondary,
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -819,6 +841,433 @@ class _AnalysisDetailPageState extends State<AnalysisDetailPage>
                 onTap: () => _jumpToFrame(shot.metrics.followThroughIndex),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildArchetypeHeroCard(
+    AppLocalizations l10n,
+    ShotAnalysis shot,
+    ArchetypeMatchReport report, {
+    required bool canSwitchAll,
+  }) {
+    final topId = report.topMatch.archetype.id;
+    final selected = _selectedArchetype == null
+        ? report.topMatch
+        : report.byId(_selectedArchetype!.id);
+    final accent = Color(selected.archetype.accentColorHex);
+    final isZh = l10n.isZh;
+
+    String axisLabel(String key) {
+      return switch (key) {
+        'setPocket' => l10n.axisSetPocket,
+        'releaseExt' => l10n.axisRelease,
+        'kneeDrive' => l10n.axisKneeDrive,
+        'tempo' => l10n.axisTempo,
+        _ => key,
+      };
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            accent.withValues(alpha: 0.16),
+            AppColors.surface,
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.45),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 82,
+                height: 82,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CircularProgressIndicator(
+                      value: selected.similarityPercent / 100.0,
+                      strokeWidth: 7.5,
+                      color: accent,
+                      backgroundColor: AppColors.surfaceElevated,
+                    ),
+                    Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${selected.similarityPercent}%',
+                            style: TextStyle(
+                              color: accent,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w900,
+                              height: 1.0,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            l10n.matchPercentLabel,
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            l10n.proStyleMatchBadge,
+                            style: TextStyle(
+                              color: accent,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            selected.archetype.styleTag(isZh),
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      selected.archetype.name(isZh),
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      selected.archetype.tagline(isZh),
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_activeBallArc != null || shot.metrics.releaseTempoMs > 0) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (_activeBallArc != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFBBF24).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: const Color(0xFFFBBF24).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      _activeBallArc!.isHighPerspectiveAngle
+                          ? l10n.highArcLabel
+                          : '${_activeBallArc!.isEstimated ? '${l10n.estArcTag} ' : ''}${l10n.launchArcLabel} ${_activeBallArc!.launchAngleDeg.round()}°',
+                      style: const TextStyle(
+                        color: Color(0xFFFBBF24),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                if (shot.metrics.releaseTempoMs > 0)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      '${l10n.axisTempo} ${shot.metrics.releaseTempoMs}${l10n.tempoFastUnit}',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.28),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: accent.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.bolt_rounded, color: accent, size: 17),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.unlockToReach(
+                          selected.unlockTip.projectedMatchPercent,
+                        ),
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        selected.unlockTip.tip(isZh),
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          ...selected.axes.map(
+            (axis) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          axisLabel(axis.key),
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${axis.userValueText} / ${axis.targetValueText}',
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 46,
+                        child: Text(
+                          axis.deltaText,
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            color: axis.similarity01 >= 0.8
+                                ? AppColors.accent
+                                : AppColors.amber,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: axis.similarity01.clamp(0.05, 1.0),
+                      minHeight: 5.5,
+                      color: axis.similarity01 >= 0.8 ? accent : AppColors.amber,
+                      backgroundColor: AppColors.surfaceElevated,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                l10n.switchGhostTitle,
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.0,
+                ),
+              ),
+              if (!canSwitchAll)
+                Text(
+                  l10n.proUnlockGhostsHint,
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: report.ranked.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, index) {
+                final item = report.ranked[index];
+                final isTop = item.archetype.id == topId;
+                final isLockedChip = !canSwitchAll && !isTop;
+                final isSelected =
+                    item.archetype.id == selected.archetype.id;
+                final chipColor = Color(item.archetype.accentColorHex);
+                return GestureDetector(
+                  onTap: () {
+                    if (isLockedChip) {
+                      context.push('/paywall');
+                      return;
+                    }
+                    setState(() {
+                      _selectedArchetype = item.archetype;
+                      _showGhost = true;
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? chipColor.withValues(alpha: 0.22)
+                          : AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: isSelected ? chipColor : AppColors.border,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isLockedChip) ...[
+                          const Icon(
+                            Icons.lock_rounded,
+                            size: 11,
+                            color: AppColors.textMuted,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          '${item.archetype.shortLabel(isZh)} ${item.similarityPercent}%',
+                          style: TextStyle(
+                            color: isSelected
+                                ? chipColor
+                                : (isLockedChip
+                                    ? AppColors.textMuted
+                                    : AppColors.textSecondary),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => _openVideoExportSheet(shot),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+              label: Text(l10n.exportHighlightCta),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            l10n.archetypeDisclaimer,
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 9.5,
+              height: 1.35,
+            ),
           ),
         ],
       ),

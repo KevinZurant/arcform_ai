@@ -399,14 +399,72 @@ class _HomePageState extends State<HomePage> {
                     _buildTrendCard(l10n, homeVm.analyses),
                   ],
                   const SizedBox(height: 24),
-                  Text(
-                    l10n.recentAnalysesTitle,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.2,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        l10n.recentAnalysesTitle,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      if (homeVm.analyses.length >= 2)
+                        GestureDetector(
+                          onTap: () {
+                            final onlyDemos =
+                                homeVm.analyses.where((a) => !a.isDemo).isEmpty;
+                            if (!monetization.isPro && !onlyDemos) {
+                              context.push('/paywall');
+                              return;
+                            }
+                            context.push('/compare');
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: AppColors.accent.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (!monetization.isPro &&
+                                    homeVm.analyses.any((a) => !a.isDemo)) ...[
+                                  const Icon(
+                                    Icons.lock_rounded,
+                                    size: 11,
+                                    color: AppColors.accent,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                const Icon(
+                                  Icons.compare_rounded,
+                                  size: 13,
+                                  color: AppColors.accent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  l10n.compareButton,
+                                  style: const TextStyle(
+                                    color: AppColors.accent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   if (homeVm.analyses.isEmpty)

@@ -4,6 +4,7 @@ import '../models/shooting_hand.dart';
 import '../models/shot_metrics.dart';
 import 'geometry_math.dart';
 import 'pose_point.dart';
+import 'pro_archetype_matcher.dart';
 
 /// Sequence-wide median anatomical limb lengths locked for one shooter clip so
 /// the Pro Form Ghost never balloons or jitters when individual joints flicker.
@@ -23,19 +24,23 @@ class ShooterProportions {
   });
 }
 
-/// Generated textbook high-release reference skeleton aligned to a single user
+/// Generated textbook or archetype reference skeleton aligned to a single user
 /// [PoseFrame], plus the target elbow angle and signed deviation (`user - pro`).
 class ProGhostOverlayData {
   final PoseFrame ghostFrame;
   final double targetElbowAngle;
   final double? elbowDeltaDeg;
   final int facingSign;
+  final String? archetypeLabel;
+  final int? accentColorHex;
 
   const ProGhostOverlayData({
     required this.ghostFrame,
     required this.targetElbowAngle,
     required this.elbowDeltaDeg,
     required this.facingSign,
+    this.archetypeLabel,
+    this.accentColorHex,
   });
 }
 
@@ -143,7 +148,7 @@ class ProGhostGenerator {
     );
   }
 
-  /// Generates a textbook Modern High-Release ghost skeleton aligned to [userFrame].
+  /// Generates a textbook or archetype ghost skeleton aligned to [userFrame].
   ///
   /// Returns `null` when neither the shooter's hip nor shoulder is visible in
   /// [userFrame] so the app never hallucinates a floating giant skeleton.
@@ -154,6 +159,8 @@ class ProGhostGenerator {
     required ShootingHand hand,
     required int facingSign,
     ShooterProportions? proportions,
+    ProShootingArchetype? archetype,
+    String? archetypeLabel,
   }) {
     final sign = facingSign >= 0 ? 1.0 : -1.0;
     final isRight = hand == ShootingHand.right;
@@ -182,8 +189,9 @@ class ProGhostGenerator {
 
     final props = proportions ?? measureSequence([userFrame], hand);
 
-    // Interpolate textbook Modern High-Release target angles across shot phases.
-    final targets = _interpolateTargets(frameIndex, metrics);
+    // Interpolate archetype (or default textbook) target angles across shot phases.
+    final resolvedArchetype = archetype ?? ProArchetypeMatcher.textbookCatchShoot;
+    final targets = _interpolateTargets(frameIndex, metrics, resolvedArchetype);
     final leanRad = _degToRad(targets.torsoLeanDeg);
 
     // Anchor at hip when visible; otherwise anchor at shoulder so upper-body clips stay aligned.
@@ -277,39 +285,25 @@ class ProGhostGenerator {
       targetElbowAngle: targets.elbowDeg,
       elbowDeltaDeg: elbowDeltaDeg,
       facingSign: sign.toInt(),
+      archetypeLabel: archetypeLabel ?? archetype?.shortLabelEn,
+      accentColorHex: archetype?.accentColorHex,
     );
   }
 
-  static _PhaseTargets _interpolateTargets(int frameIndex, ShotMetrics metrics) {
+  static ArchetypePhaseTargets _interpolateTargets(
+    int frameIndex,
+    ShotMetrics metrics,
+    ProShootingArchetype archetype,
+  ) {
     final setIdx = metrics.setPointIndex;
     final relIdx = max(setIdx + 1, metrics.releaseIndex);
     final ftIdx = max(relIdx + 1, metrics.followThroughIndex);
     final gatherIdx = max(0, setIdx - max(4, (relIdx - setIdx)));
 
-    const gather = _PhaseTargets(
-      elbowDeg: 112.0,
-      upperArmDeg: 38.0,
-      kneeDeg: 126.0,
-      torsoLeanDeg: 10.0,
-    );
-    const setPoint = _PhaseTargets(
-      elbowDeg: 94.0,
-      upperArmDeg: -14.0,
-      kneeDeg: 128.0,
-      torsoLeanDeg: 6.0,
-    );
-    const release = _PhaseTargets(
-      elbowDeg: 168.0,
-      upperArmDeg: -62.0,
-      kneeDeg: 173.0,
-      torsoLeanDeg: 4.0,
-    );
-    const followThrough = _PhaseTargets(
-      elbowDeg: 164.0,
-      upperArmDeg: -58.0,
-      kneeDeg: 170.0,
-      torsoLeanDeg: 5.0,
-    );
+    final gather = archetype.gather;
+    final setPoint = archetype.setPoint;
+    final release = archetype.release;
+    final followThrough = archetype.followThrough;
 
     if (frameIndex <= gatherIdx) return gather;
     if (frameIndex <= setIdx) {
@@ -335,9 +329,13 @@ class ProGhostGenerator {
     return followThrough;
   }
 
-  static _PhaseTargets _lerpTargets(_PhaseTargets a, _PhaseTargets b, double t) {
+  static ArchetypePhaseTargets _lerpTargets(
+    ArchetypePhaseTargets a,
+    ArchetypePhaseTargets b,
+    double t,
+  ) {
     final ct = t.clamp(0.0, 1.0);
-    return _PhaseTargets(
+    return ArchetypePhaseTargets(
       elbowDeg: _lerp(a.elbowDeg, b.elbowDeg, ct),
       upperArmDeg: _lerp(a.upperArmDeg, b.upperArmDeg, ct),
       kneeDeg: _lerp(a.kneeDeg, b.kneeDeg, ct),
@@ -365,18 +363,4 @@ class ProGhostGenerator {
   static double _degToRad(double deg) => deg * pi / 180.0;
   static double _easeInOut(double t) => t * t * (3.0 - 2.0 * t);
   static double _easeOut(double t) => 1.0 - (1.0 - t) * (1.0 - t);
-}
-
-class _PhaseTargets {
-  final double elbowDeg;
-  final double upperArmDeg;
-  final double kneeDeg;
-  final double torsoLeanDeg;
-
-  const _PhaseTargets({
-    required this.elbowDeg,
-    required this.upperArmDeg,
-    required this.kneeDeg,
-    required this.torsoLeanDeg,
-  });
 }

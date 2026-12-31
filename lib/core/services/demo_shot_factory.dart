@@ -1,6 +1,8 @@
 import 'dart:math';
 
+import '../geometry/ball_trajectory_fitter.dart';
 import '../geometry/pose_point.dart';
+import '../geometry/pro_ghost_generator.dart';
 import '../geometry/shot_phase_detector.dart';
 import '../models/shooting_hand.dart';
 import '../models/shot_analysis.dart';
@@ -221,6 +223,28 @@ class DemoShotFactory {
       languageCode: languageCode,
     );
 
+    final relFrame = frames[metrics.releaseIndex.clamp(0, frames.length - 1)];
+    final wristId =
+        hand == ShootingHand.right ? PoseLandmarkId.rightWrist : PoseLandmarkId.leftWrist;
+    final wrist = relFrame[wristId];
+    final facingSign =
+        ProGhostGenerator.detectFacingSign(frames, metrics.releaseIndex, hand);
+    final sign = facingSign >= 0 ? 1.0 : -1.0;
+    final ballArc = wrist == null
+        ? null
+        : BallTrajectoryFitter.buildEstimatedFallback(
+            metrics: metrics,
+            releaseTimestampMs: relFrame.timestampMs,
+            releaseX: wrist.x + sign * 18.0,
+            releaseY: wrist.y - 26.0,
+            imageWidth: width,
+            imageHeight: height,
+            facingSign: facingSign,
+            torsoLen: _torsoLen,
+            markAsEstimated: false,
+            launchAngleOverrideDeg: 48.0,
+          );
+
     return ShotAnalysis(
       id: 'demo_${DateTime.now().millisecondsSinceEpoch}',
       createdAt: DateTime.now(),
@@ -232,6 +256,7 @@ class DemoShotFactory {
       report: report,
       frames: frames,
       consistencyScore: 100.0,
+      ballArc: ballArc,
       isMade: true,
     );
   }

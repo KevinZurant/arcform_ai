@@ -25,14 +25,16 @@ class ShotWindow {
 class ShotPhaseDetector {
   static const double _visibilityThreshold = 0.5;
   static const double _setMaxElbowAngle = 125.0;
+  static const double _minPlausibleSetElbowDeg = 58.0;
+  static const double _minPlausibleKneeDeg = 75.0;
   static const double _releaseMinElbowAngle = 135.0;
   static const int _oneMotionMaxTempoMs = 420;
 
   static const int _setWindowMinBeforeReleaseMs = 80;
-  static const int _setWindowMaxBeforeReleaseMs = 950;
-  static const int _setWindowFallbackMaxMs = 1400;
-  static const int _kneeWindowBeforeSetMs = 500;
-  static const int _kneeWindowFallbackBeforeSetMs = 800;
+  static const int _setWindowMaxBeforeReleaseMs = 650;
+  static const int _setWindowFallbackMaxMs = 950;
+  static const int _kneeWindowBeforeSetMs = 450;
+  static const int _kneeWindowFallbackBeforeSetMs = 700;
 
   /// Computes the active shooting window `[setPoint - preSetMs .. followThrough + postFollowThroughMs]`
   /// mapped to valid frame indices in [frames].
@@ -132,14 +134,17 @@ class ShotPhaseDetector {
 
     if (samples.length < 4) return null;
 
+    // Smooth single-frame angle spikes via 3-sample median filtering before phase selection.
+    final smoothedSamples = _medianSmoothSamples(samples);
+
     // 1. Identify Release candidates: wrist above shoulder and elbow opened past threshold.
-    final releaseCandidates = samples
+    final releaseCandidates = smoothedSamples
         .where((s) => s.wristElevation > 0 && s.elbowAngle >= _releaseMinElbowAngle)
         .toList();
     if (releaseCandidates.isEmpty) return null;
 
     // Prefer the frame combining peak elbow extension, high wrist elevation,
-    // and a real flexed loading pocket 80–950ms earlier (ignoring casual hand raises).
+    // and a real flexed loading pocket 80–650ms earlier (ignoring casual hand raises).
     _FrameSample release = releaseCandidates.first;
     var bestScore = double.negativeInfinity;
     final maxElevation =
@@ -149,16 +154,17 @@ class ShotPhaseDetector {
     for (var i = 0; i < releaseCandidates.length; i++) {
       final candidate = releaseCandidates[i];
       double extensionVelocity = 0.0;
-      final samplePos = samples.indexOf(candidate);
+      final samplePos = smoothedSamples.indexOf(candidate);
       if (samplePos > 0) {
-        final prev = samples[samplePos - 1];
+        final prev = smoothedSamples[samplePos - 1];
         final dt = max(1, candidate.timestampMs - prev.timestampMs);
         extensionVelocity = (candidate.elbowAngle - prev.elbowAngle) / dt * 100.0;
       }
 
-      final hasLoadedPocket = samples.any(
+      final hasLoadedPocket = smoothedSamples.any(
         (s) =>
             s.index < candidate.index &&
+            s.elbowAngle >= _minPlausibleSetElbowDeg &&
             s.elbowAngle < _setMaxElbowAngle &&
             candidate.timestampMs - s.timestampMs >= _setWindowMinBeforeReleaseMs &&
             candidate.timestampMs - s.timestampMs <= _setWindowMaxBeforeReleaseMs,
@@ -176,8 +182,9 @@ class ShotPhaseDetector {
     }
 
     // 2. Search for Set Point strictly inside the loading window before Release
-    //    so earlier running arm swings can never be mistaken for the set pocket.
-    final priorSamples = samples.where((s) => s.index < release.index).toList();
+    //    so earlier running/turnaround frames can never pollute the set pocket.
+    final priorSamples =
+        smoothedSamples.where((s) => s.index < release.index).toList();
     if (priorSamples.isEmpty) return null;
 
     List<_FrameSample> windowPrior(int maxMs) => priorSamples
@@ -193,9 +200,16 @@ class ShotPhaseDetector {
         primaryWindow.isNotEmpty ? primaryWindow : windowPrior(_setWindowFallbackMaxMs);
     final searchPool = fallbackWindow.isNotEmpty ? fallbackWindow : priorSamples;
 
-    final setCandidates = searchPool
-        .where((s) => s.elbowAngle < _setMaxElbowAngle)
+    final plausibleSetCandidates = searchPool
+        .where(
+          (s) =>
+              s.elbowAngle >= _minPlausibleSetElbowDeg &&
+              s.elbowAngle < _setMaxElbowAngle,
+        )
         .toList();
+    final setCandidates = plausibleSetCandidates.isNotEmpty
+        ? plausibleSetCandidates
+        : searchPool.where((s) => s.elbowAngle < _setMaxElbowAngle).toList();
 
     final _FrameSample setPoint;
     if (setCandidates.isNotEmpty) {
@@ -209,7 +223,8 @@ class ShotPhaseDetector {
 
     // 3. Find Follow-Through frame ~200–350ms after Release.
     final targetFtMs = release.timestampMs + 260;
-    final afterRelease = samples.where((s) => s.index > release.index).toList();
+    final afterRelease =
+        smoothedSamples.where((s) => s.index > release.index).toList();
     final followThrough = afterRelease.isNotEmpty
         ? afterRelease.reduce(
             (a, b) =>
@@ -219,22 +234,24 @@ class ShotPhaseDetector {
           )
         : release;
 
-    // 4. Compute knee bend strictly inside [setPoint - 500ms .. release]
-    //    so earlier running strides (70°–90°) never corrupt the shooting knee load.
-    final primaryKneeWindow = samples
+    // 4. Compute knee bend strictly inside [setPoint - 450ms .. release],
+    //    ignoring anatomically impossible 2D foreshortening (< 75°).
+    final primaryKneeWindow = smoothedSamples
         .where(
           (s) =>
               s.kneeAngle != null &&
+              s.kneeAngle! >= _minPlausibleKneeDeg &&
               s.timestampMs >= setPoint.timestampMs - _kneeWindowBeforeSetMs &&
               s.index <= release.index,
         )
         .toList();
     final kneeWindow = primaryKneeWindow.isNotEmpty
         ? primaryKneeWindow
-        : samples
+        : smoothedSamples
             .where(
               (s) =>
                   s.kneeAngle != null &&
+                  s.kneeAngle! >= _minPlausibleKneeDeg &&
                   s.timestampMs >=
                       setPoint.timestampMs - _kneeWindowFallbackBeforeSetMs &&
                   s.index <= release.index,
@@ -244,7 +261,59 @@ class ShotPhaseDetector {
         ? kneeWindow.map((s) => s.kneeAngle!).reduce(min)
         : null;
 
-    // 5. Compute tempo, style, and weighted biomechanical score.
+    // 5. Compute release height ratio normalized by torso length for archetype matching.
+    double? releaseHeightRatio;
+    final relFrame = frames[release.index];
+    final relShoulder = relFrame[shoulderId];
+    final relWrist = relFrame[wristId];
+    final relHip = relFrame[hipId];
+    double? torsoLen;
+    if (GeometryMath.isVisible(relShoulder, threshold: _visibilityThreshold) &&
+        GeometryMath.isVisible(relHip, threshold: _visibilityThreshold)) {
+      final dx = relShoulder!.x - relHip!.x;
+      final dy = relShoulder.y - relHip.y;
+      final d = sqrt(dx * dx + dy * dy);
+      if (d >= 6.0) torsoLen = d;
+    }
+    if (torsoLen == null) {
+      final torsos = <double>[];
+      final oppShoulderId =
+          isRight ? PoseLandmarkId.leftShoulder : PoseLandmarkId.rightShoulder;
+      final oppHipId = isRight ? PoseLandmarkId.leftHip : PoseLandmarkId.rightHip;
+      for (final f in frames) {
+        final s = f[shoulderId];
+        final h = f[hipId];
+        if (GeometryMath.isVisible(s, threshold: _visibilityThreshold) &&
+            GeometryMath.isVisible(h, threshold: _visibilityThreshold)) {
+          final d = sqrt(pow(s!.x - h!.x, 2) + pow(s.y - h.y, 2));
+          if (d >= 6.0) torsos.add(d);
+        } else {
+          final os = f[oppShoulderId];
+          final oh = f[oppHipId];
+          if (GeometryMath.isVisible(os, threshold: _visibilityThreshold) &&
+              GeometryMath.isVisible(oh, threshold: _visibilityThreshold)) {
+            final d = sqrt(pow(os!.x - oh!.x, 2) + pow(os.y - oh.y, 2));
+            if (d >= 6.0) torsos.add(d);
+          }
+        }
+      }
+      if (torsos.isNotEmpty) {
+        torsos.sort();
+        final mid = torsos.length ~/ 2;
+        torsoLen = torsos.length.isOdd
+            ? torsos[mid]
+            : (torsos[mid - 1] + torsos[mid]) / 2.0;
+      }
+    }
+    if (torsoLen != null &&
+        torsoLen > 0 &&
+        GeometryMath.isVisible(relShoulder, threshold: _visibilityThreshold) &&
+        GeometryMath.isVisible(relWrist, threshold: _visibilityThreshold)) {
+      releaseHeightRatio =
+          ((relShoulder!.y - relWrist!.y) / torsoLen).clamp(0.2, 1.5);
+    }
+
+    // 6. Compute tempo, style, and weighted biomechanical score.
     final releaseTempoMs = max(0, release.timestampMs - setPoint.timestampMs);
     final shotStyle = releaseTempoMs == 0
         ? ShotStyle.unknown
@@ -268,6 +337,7 @@ class ShotPhaseDetector {
       kneeBendAngle: kneeBendAngle,
       torsoLeanAngle: release.torsoLean,
       releaseTempoMs: releaseTempoMs,
+      releaseHeightRatio: releaseHeightRatio,
       formScore: formScore,
       shotStyle: shotStyle,
     );
@@ -308,6 +378,37 @@ class ShotPhaseDetector {
     }
 
     return ((weightedSum / totalWeight) * 100.0).round().clamp(0, 100);
+  }
+
+  static List<_FrameSample> _medianSmoothSamples(List<_FrameSample> samples) {
+    if (samples.length < 3) return samples;
+    final out = <_FrameSample>[samples.first];
+    for (var i = 1; i < samples.length - 1; i++) {
+      final prev = samples[i - 1];
+      final cur = samples[i];
+      final next = samples[i + 1];
+
+      final elbows = [prev.elbowAngle, cur.elbowAngle, next.elbowAngle]..sort();
+      final knees = <double>[
+        if (prev.kneeAngle != null) prev.kneeAngle!,
+        if (cur.kneeAngle != null) cur.kneeAngle!,
+        if (next.kneeAngle != null) next.kneeAngle!,
+      ]..sort();
+      final smoothedKnee = knees.length == 3 ? knees[1] : cur.kneeAngle;
+
+      out.add(
+        _FrameSample(
+          index: cur.index,
+          timestampMs: cur.timestampMs,
+          elbowAngle: elbows[1],
+          wristElevation: cur.wristElevation,
+          kneeAngle: smoothedKnee,
+          torsoLean: cur.torsoLean,
+        ),
+      );
+    }
+    out.add(samples.last);
+    return out;
   }
 }
 

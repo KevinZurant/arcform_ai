@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Build
@@ -16,11 +17,13 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 /**
  * Encodes a sequence of composited HUD PNG frames into a shareable H.264 MP4
- * highlight clip using Android's built-in MediaCodec + MediaMuxer APIs.
+ * highlight clip using Android's built-in MediaCodec + MediaMuxer APIs, and
+ * optionally muxes the trimmed original audio track from [sourceVideoPath].
  */
 class VideoHighlightExporter(private val context: Context) : MethodChannel.MethodCallHandler {
 
@@ -54,6 +57,8 @@ class VideoHighlightExporter(private val context: Context) : MethodChannel.Metho
         val width = (call.argument<Int>("width") ?: 544).let { if (it % 2 == 0) it else it - 1 }
         val height = (call.argument<Int>("height") ?: 960).let { if (it % 2 == 0) it else it - 1 }
         val fps = (call.argument<Int>("fps") ?: 10).coerceIn(4, 30)
+        val sourceVideoPath = call.argument<String>("sourceVideoPath")
+        val audioStartMs = (call.argument<Number>("audioStartMs")?.toLong() ?: 0L).coerceAtLeast(0L)
 
         if (framePaths.isEmpty() || outputPath.isNullOrBlank()) {
             result.error("INVALID_ARGS", "Missing framePaths or outputPath.", null)
@@ -62,7 +67,16 @@ class VideoHighlightExporter(private val context: Context) : MethodChannel.Metho
 
         executor.execute {
             try {
-                encode(framePaths, repeatCounts, outputPath, width, height, fps)
+                encode(
+                    framePaths = framePaths,
+                    repeatCounts = repeatCounts,
+                    outputPath = outputPath,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    sourceVideoPath = sourceVideoPath,
+                    audioStartMs = audioStartMs,
+                )
                 mainHandler.post { result.success(outputPath) }
             } catch (e: Exception) {
                 mainHandler.post {
@@ -79,10 +93,42 @@ class VideoHighlightExporter(private val context: Context) : MethodChannel.Metho
         width: Int,
         height: Int,
         fps: Int,
+        sourceVideoPath: String?,
+        audioStartMs: Long,
     ) {
         val outFile = File(outputPath)
         outFile.parentFile?.mkdirs()
         if (outFile.exists()) outFile.delete()
+
+        // Prepare optional original audio extractor BEFORE muxer.start().
+        var audioExtractor: MediaExtractor? = null
+        var audioFormat: MediaFormat? = null
+        if (!sourceVideoPath.isNullOrBlank() && File(sourceVideoPath).exists()) {
+            try {
+                val extractor = MediaExtractor()
+                extractor.setDataSource(sourceVideoPath)
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("audio/")) {
+                        extractor.selectTrack(i)
+                        audioExtractor = extractor
+                        audioFormat = fmt
+                        break
+                    }
+                }
+                if (audioExtractor == null) {
+                    extractor.release()
+                }
+            } catch (_: Exception) {
+                try {
+                    audioExtractor?.release()
+                } catch (_: Exception) {
+                }
+                audioExtractor = null
+                audioFormat = null
+            }
+        }
 
         val format = MediaFormat.createVideoFormat(MIME_TYPE, width, height).apply {
             setInteger(
@@ -105,7 +151,8 @@ class VideoHighlightExporter(private val context: Context) : MethodChannel.Metho
         val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val bufferInfo = MediaCodec.BufferInfo()
         val frameDurationUs = 1_000_000L / fps.toLong()
-        var trackIndex = -1
+        var videoTrackIndex = -1
+        var audioTrackIndex = -1
         var muxerStarted = false
         var encodedFrameCount = 0L
 
@@ -124,7 +171,20 @@ class VideoHighlightExporter(private val context: Context) : MethodChannel.Metho
                         if (muxerStarted) {
                             throw IllegalStateException("MediaCodec output format changed twice.")
                         }
-                        trackIndex = muxer.addTrack(codec.outputFormat)
+                        videoTrackIndex = muxer.addTrack(codec.outputFormat)
+                        val fmt = audioFormat
+                        if (audioExtractor != null && fmt != null) {
+                            try {
+                                audioTrackIndex = muxer.addTrack(fmt)
+                            } catch (_: Exception) {
+                                audioTrackIndex = -1
+                                try {
+                                    audioExtractor?.release()
+                                } catch (_: Exception) {
+                                }
+                                audioExtractor = null
+                            }
+                        }
                         muxer.start()
                         muxerStarted = true
                     }
@@ -140,7 +200,7 @@ class VideoHighlightExporter(private val context: Context) : MethodChannel.Metho
                             encodedData.limit(bufferInfo.offset + bufferInfo.size)
                             bufferInfo.presentationTimeUs = encodedFrameCount * frameDurationUs
                             encodedFrameCount++
-                            muxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+                            muxer.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
                         }
                         codec.releaseOutputBuffer(outputIndex, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -174,7 +234,57 @@ class VideoHighlightExporter(private val context: Context) : MethodChannel.Metho
                 }
             }
             drainEncoder(endOfStream = true)
+
+            // Copy trimmed original audio samples into the muxed MP4 if available.
+            val extractor = audioExtractor
+            val fmt = audioFormat
+            if (muxerStarted && audioTrackIndex >= 0 && extractor != null && fmt != null) {
+                try {
+                    val totalVideoUs = encodedFrameCount * frameDurationUs
+                    val maxSize = if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceAtLeast(256 * 1024)
+                    } else {
+                        256 * 1024
+                    }
+                    val audioBuf = ByteBuffer.allocate(maxSize)
+                    val audioInfo = MediaCodec.BufferInfo()
+                    extractor.seekTo(audioStartMs * 1000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+
+                    var firstPtsUs = -1L
+                    var lastWrittenPtsUs = -1L
+                    while (true) {
+                        audioBuf.clear()
+                        val sampleSize = extractor.readSampleData(audioBuf, 0)
+                        if (sampleSize < 0) break
+                        val sampleTime = extractor.sampleTime
+                        if (sampleTime < 0) break
+                        if (firstPtsUs < 0) firstPtsUs = sampleTime
+                        var rebasedPts = sampleTime - firstPtsUs
+                        if (rebasedPts >= totalVideoUs) break
+                        if (lastWrittenPtsUs >= 0 && rebasedPts <= lastWrittenPtsUs) {
+                            rebasedPts = lastWrittenPtsUs + 1L
+                        }
+                        val flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        } else {
+                            0
+                        }
+                        audioInfo.set(0, sampleSize, rebasedPts, flags)
+                        audioBuf.position(0)
+                        audioBuf.limit(sampleSize)
+                        muxer.writeSampleData(audioTrackIndex, audioBuf, audioInfo)
+                        lastWrittenPtsUs = rebasedPts
+                        extractor.advance()
+                    }
+                } catch (_: Exception) {
+                    // Best-effort audio copy; keep video-only output intact on error.
+                }
+            }
         } finally {
+            try {
+                audioExtractor?.release()
+            } catch (_: Exception) {
+            }
             try {
                 codec.stop()
             } catch (_: Exception) {

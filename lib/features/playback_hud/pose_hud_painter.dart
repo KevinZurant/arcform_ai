@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../core/geometry/ball_trajectory_fitter.dart';
 import '../../core/geometry/geometry_math.dart';
 import '../../core/geometry/pose_point.dart';
 import '../../core/geometry/pro_ghost_generator.dart';
@@ -22,7 +23,18 @@ class PoseHudPainter extends CustomPainter {
   final Color phaseColor;
   final ProGhostOverlayData? proGhost;
   final bool showGhost;
+  final BallArcTrajectory? ballArc;
+  final bool showArc;
+  final int? arcDisplayTimestampMs;
+  final List<Color>? arcColors;
   final bool isActiveShotWindow;
+  final bool coverFit;
+  final double topBadgeOffsetY;
+  final bool ghostPillTopRight;
+  final bool showGhostPill;
+  final double? customScale;
+  final double? customOffsetX;
+  final double? customOffsetY;
 
   const PoseHudPainter({
     required this.frame,
@@ -33,10 +45,19 @@ class PoseHudPainter extends CustomPainter {
     this.phaseColor = AppColors.accent,
     this.proGhost,
     this.showGhost = false,
+    this.ballArc,
+    this.showArc = true,
+    this.arcDisplayTimestampMs,
+    this.arcColors,
     this.isActiveShotWindow = true,
+    this.coverFit = false,
+    this.topBadgeOffsetY = 12.0,
+    this.ghostPillTopRight = false,
+    this.showGhostPill = true,
+    this.customScale,
+    this.customOffsetX,
+    this.customOffsetY,
   });
-
-  static const Color _ghostCyan = Color(0xFF38BDF8);
 
   static const _torsoLegConnections = [
     [PoseLandmarkId.leftShoulder, PoseLandmarkId.rightShoulder],
@@ -57,11 +78,20 @@ class PoseHudPainter extends CustomPainter {
 
     if (!showHud) return;
 
-    final transform = _FitTransform(
-      srcWidth: frame.imageWidth <= 0 ? 720 : frame.imageWidth,
-      srcHeight: frame.imageHeight <= 0 ? 1280 : frame.imageHeight,
-      dstSize: size,
-    );
+    final transform = (customScale != null &&
+            customOffsetX != null &&
+            customOffsetY != null)
+        ? _FitTransform.direct(
+            scale: customScale!,
+            offsetX: customOffsetX!,
+            offsetY: customOffsetY!,
+          )
+        : _FitTransform(
+            srcWidth: frame.imageWidth <= 0 ? 720 : frame.imageWidth,
+            srcHeight: frame.imageHeight <= 0 ? 1280 : frame.imageHeight,
+            dstSize: size,
+            coverFit: coverFit,
+          );
 
     final isRight = shootingHand == ShootingHand.right;
     final shoulderId =
@@ -288,6 +318,13 @@ class PoseHudPainter extends CustomPainter {
       );
     }
 
+    // 8.5 Glowing broadcast shot arc after Release
+    final arc = ballArc;
+    final arcTs = arcDisplayTimestampMs ?? frame.timestampMs;
+    if (showArc && arc != null && arcTs >= arc.releaseTimestampMs) {
+      _drawBallArc(canvas, size, transform, arc, arcTs, bodyScale);
+    }
+
     // 9. Optional phase pill
     if (phaseLabel != null && phaseLabel!.isNotEmpty) {
       _drawPhaseBadge(canvas, phaseLabel!, phaseColor);
@@ -395,8 +432,9 @@ class PoseHudPainter extends CustomPainter {
       [kneeId, ankleId],
     ];
 
-    final glowColor = _ghostCyan.withValues(alpha: 0.28);
-    final lineColor = _ghostCyan.withValues(alpha: 0.85);
+    final ghostColor = Color(ghost.accentColorHex ?? 0xFF38BDF8);
+    final glowColor = ghostColor.withValues(alpha: 0.28);
+    final lineColor = ghostColor.withValues(alpha: 0.85);
     final glowPaint = Paint()
       ..color = glowColor
       ..strokeWidth = 8.5 * bodyScale
@@ -422,14 +460,14 @@ class PoseHudPainter extends CustomPainter {
       );
     }
 
-    // Hollow cyan head ring
+    // Hollow head ring
     final nose = gFrame[PoseLandmarkId.nose];
     if (nose != null) {
       canvas.drawCircle(
         transform.map(nose),
         10.0 * bodyScale,
         Paint()
-          ..color = _ghostCyan.withValues(alpha: 0.55)
+          ..color = ghostColor.withValues(alpha: 0.55)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.8 * bodyScale,
       );
@@ -437,7 +475,7 @@ class PoseHudPainter extends CustomPainter {
 
     // Hollow joint rings for clean visual separation from user's solid dots
     final ringPaint = Paint()
-      ..color = _ghostCyan
+      ..color = ghostColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.9 * bodyScale;
     for (final id in [shoulderId, elbowId, wristId, hipId, kneeId, ankleId]) {
@@ -451,17 +489,19 @@ class PoseHudPainter extends CustomPainter {
       );
     }
 
-    // Bottom-left Pro Form pill with signed elbow delta
+    // Bottom-left (or top-right on full-bleed reels) Pro Form / Archetype pill
+    if (!showGhostPill) return;
     final targetStr = ghost.targetElbowAngle.toStringAsFixed(0);
+    final prefix = ghost.archetypeLabel ?? 'PRO FORM';
     final label = ghost.elbowDeltaDeg == null
-        ? 'PRO FORM $targetStr°'
-        : 'PRO FORM $targetStr° · Δ ${ghost.elbowDeltaDeg! >= 0 ? '+' : ''}${ghost.elbowDeltaDeg!.toStringAsFixed(0)}°';
+        ? '$prefix $targetStr°'
+        : '$prefix $targetStr° · Δ ${ghost.elbowDeltaDeg! >= 0 ? '+' : ''}${ghost.elbowDeltaDeg!.toStringAsFixed(0)}°';
 
     final tp = TextPainter(
       text: TextSpan(
         text: label,
-        style: const TextStyle(
-          color: _ghostCyan,
+        style: TextStyle(
+          color: ghostColor,
           fontSize: 10.5,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.6,
@@ -470,19 +510,156 @@ class PoseHudPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout();
 
+    final pillW = tp.width + 18;
+    final pillH = tp.height + 10;
+    final pillLeft = ghostPillTopRight ? size.width - pillW - 12 : 12.0;
+    final pillTop = ghostPillTopRight
+        ? topBadgeOffsetY
+        : size.height - pillH - 12;
+
     final rect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(12, size.height - tp.height - 22, tp.width + 18, tp.height + 10),
+      Rect.fromLTWH(pillLeft, pillTop, pillW, pillH),
       const Radius.circular(99),
     );
     canvas.drawRRect(rect, Paint()..color = const Color(0xD90B0D10));
     canvas.drawRRect(
       rect,
       Paint()
-        ..color = _ghostCyan.withValues(alpha: 0.65)
+        ..color = ghostColor.withValues(alpha: 0.65)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1,
     );
-    tp.paint(canvas, Offset(21, size.height - tp.height - 17));
+    tp.paint(canvas, Offset(pillLeft + 9, pillTop + 5));
+  }
+
+  void _drawBallArc(
+    Canvas canvas,
+    Size size,
+    _FitTransform transform,
+    BallArcTrajectory arc,
+    int upToTimestampMs,
+    double bodyScale,
+  ) {
+    final rawPts = arc.pointsUpTo(upToTimestampMs);
+    if (rawPts.length < 2) return;
+
+    final offsets = rawPts
+        .map((p) => transform.map(PosePoint(x: p.x, y: p.y)))
+        .toList();
+
+    final palette = (arcColors != null && arcColors!.length >= 2)
+        ? arcColors!
+        : const [
+            Color(0xFFFF5C1A),
+            Color(0xFFFBBF24),
+            Color(0xFF00E5A0),
+          ];
+    final bloomBase = palette.first;
+    final badgeAccent = palette.length >= 2 ? palette[1] : palette.first;
+
+    final bounds = Rect.fromPoints(offsets.first, offsets.last).inflate(24);
+    final midShader = LinearGradient(colors: palette).createShader(bounds);
+
+    final bloomPaint = Paint()
+      ..color = bloomBase.withValues(alpha: 0.34)
+      ..strokeWidth = 11.5 * bodyScale.clamp(0.7, 1.15)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 7.0 * bodyScale.clamp(0.7, 1.15));
+
+    final midPaint = Paint()
+      ..shader = midShader
+      ..strokeWidth = 4.2 * bodyScale.clamp(0.7, 1.15)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final corePaint = Paint()
+      ..color = const Color(0xFFFFF7ED).withValues(alpha: arc.isEstimated ? 0.80 : 0.96)
+      ..strokeWidth = 1.8 * bodyScale.clamp(0.7, 1.15)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (arc.isEstimated) {
+      // Visually honest dashed trajectory for estimated launch vectors.
+      for (var i = 0; i < offsets.length - 1; i++) {
+        if (i % 3 == 2) continue;
+        canvas.drawLine(offsets[i], offsets[i + 1], bloomPaint);
+        canvas.drawLine(offsets[i], offsets[i + 1], midPaint);
+        canvas.drawLine(offsets[i], offsets[i + 1], corePaint);
+      }
+    } else {
+      final path = Path()..moveTo(offsets.first.dx, offsets.first.dy);
+      for (var i = 1; i < offsets.length; i++) {
+        path.lineTo(offsets[i].dx, offsets[i].dy);
+      }
+      canvas.drawPath(path, bloomPaint);
+      canvas.drawPath(path, midPaint);
+      canvas.drawPath(path, corePaint);
+    }
+
+    // Glowing comet head at leading ball position
+    final head = offsets.last;
+    final headRadius = 6.2 * bodyScale.clamp(0.7, 1.15);
+    canvas.drawCircle(
+      head,
+      headRadius * 2.2,
+      Paint()
+        ..color = bloomBase.withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    canvas.drawCircle(
+      head,
+      headRadius,
+      Paint()..color = bloomBase,
+    );
+    canvas.drawCircle(
+      head,
+      headRadius * 0.48,
+      Paint()..color = const Color(0xFFFFF7ED),
+    );
+
+    // Floating broadcast launch-arc pill near the visible apex/highest point
+    final apexOffset = offsets.reduce((a, b) => a.dy <= b.dy ? a : b);
+    final labelText = arc.arcPillLabel();
+    final tp = TextPainter(
+      text: TextSpan(
+        text: labelText,
+        style: TextStyle(
+          color: arc.isEstimated ? AppColors.amber : badgeAccent,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.7,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final pillW = tp.width + 16;
+    final pillH = tp.height + 8;
+    final minTop = topBadgeOffsetY + 34.0;
+    final pillLeft = (apexOffset.dx - pillW / 2)
+        .clamp(8.0, max(8.0, size.width - pillW - 8.0))
+        .toDouble();
+    final pillTop = (apexOffset.dy - pillH - 12)
+        .clamp(minTop, max(minTop, size.height - pillH - 12.0))
+        .toDouble();
+    final pillRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(pillLeft, pillTop, pillW, pillH),
+      const Radius.circular(99),
+    );
+    canvas.drawRRect(pillRect, Paint()..color = const Color(0xD90B0D10));
+    canvas.drawRRect(
+      pillRect,
+      Paint()
+        ..color = (arc.isEstimated ? AppColors.amber : badgeAccent)
+            .withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+    tp.paint(canvas, Offset(pillLeft + 8, pillTop + 4));
   }
 
   void _drawDashedLine(
@@ -565,7 +742,7 @@ class PoseHudPainter extends CustomPainter {
     )..layout();
 
     final rect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(12, 12, tp.width + 18, tp.height + 10),
+      Rect.fromLTWH(12, topBadgeOffsetY, tp.width + 18, tp.height + 10),
       const Radius.circular(99),
     );
     canvas.drawRRect(rect, Paint()..color = const Color(0xD90B0D10));
@@ -576,7 +753,7 @@ class PoseHudPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
-    tp.paint(canvas, const Offset(21, 17));
+    tp.paint(canvas, Offset(21, topBadgeOffsetY + 5));
   }
 
   @override
@@ -588,6 +765,17 @@ class PoseHudPainter extends CustomPainter {
         oldDelegate.shootingHand != shootingHand ||
         oldDelegate.showGhost != showGhost ||
         oldDelegate.proGhost != proGhost ||
+        oldDelegate.showArc != showArc ||
+        oldDelegate.ballArc != ballArc ||
+        oldDelegate.arcDisplayTimestampMs != arcDisplayTimestampMs ||
+        oldDelegate.arcColors != arcColors ||
+        oldDelegate.coverFit != coverFit ||
+        oldDelegate.topBadgeOffsetY != topBadgeOffsetY ||
+        oldDelegate.ghostPillTopRight != ghostPillTopRight ||
+        oldDelegate.showGhostPill != showGhostPill ||
+        oldDelegate.customScale != customScale ||
+        oldDelegate.customOffsetX != customOffsetX ||
+        oldDelegate.customOffsetY != customOffsetY ||
         oldDelegate.isActiveShotWindow != isActiveShotWindow;
   }
 }
@@ -597,16 +785,31 @@ class _FitTransform {
   final double offsetX;
   final double offsetY;
 
+  const _FitTransform.direct({
+    required this.scale,
+    required this.offsetX,
+    required this.offsetY,
+  });
+
   _FitTransform({
     required double srcWidth,
     required double srcHeight,
     required Size dstSize,
-  })  : scale = min(dstSize.width / srcWidth, dstSize.height / srcHeight),
+    bool coverFit = false,
+  })  : scale = coverFit
+            ? max(dstSize.width / srcWidth, dstSize.height / srcHeight)
+            : min(dstSize.width / srcWidth, dstSize.height / srcHeight),
         offsetX = (dstSize.width -
-                srcWidth * min(dstSize.width / srcWidth, dstSize.height / srcHeight)) /
+                srcWidth *
+                    (coverFit
+                        ? max(dstSize.width / srcWidth, dstSize.height / srcHeight)
+                        : min(dstSize.width / srcWidth, dstSize.height / srcHeight))) /
             2,
         offsetY = (dstSize.height -
-                srcHeight * min(dstSize.width / srcWidth, dstSize.height / srcHeight)) /
+                srcHeight *
+                    (coverFit
+                        ? max(dstSize.width / srcWidth, dstSize.height / srcHeight)
+                        : min(dstSize.width / srcWidth, dstSize.height / srcHeight))) /
             2;
 
   Offset map(PosePoint p) => Offset(p.x * scale + offsetX, p.y * scale + offsetY);

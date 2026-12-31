@@ -1,3 +1,4 @@
+import '../geometry/ball_trajectory_fitter.dart';
 import '../geometry/pose_point.dart';
 import 'ai_coach_report.dart';
 import 'shooting_hand.dart';
@@ -16,6 +17,9 @@ class ShotAnalysis {
   final List<PoseFrame> frames;
   final double consistencyScore;
 
+  /// Optional fitted post-release basketball arc trajectory.
+  final BallArcTrajectory? ballArc;
+
   /// Manual result tag (`true` = made, `false` = missed, `null` = untagged).
   final bool? isMade;
 
@@ -30,6 +34,7 @@ class ShotAnalysis {
     required this.report,
     required this.frames,
     required this.consistencyScore,
+    this.ballArc,
     this.isMade,
   });
 
@@ -37,6 +42,7 @@ class ShotAnalysis {
     String? title,
     AiCoachReport? report,
     double? consistencyScore,
+    BallArcTrajectory? ballArc,
     bool? isMade,
     bool clearIsMade = false,
   }) {
@@ -51,6 +57,7 @@ class ShotAnalysis {
       report: report ?? this.report,
       frames: frames,
       consistencyScore: consistencyScore ?? this.consistencyScore,
+      ballArc: ballArc ?? this.ballArc,
       isMade: clearIsMade ? null : (isMade ?? this.isMade),
     );
   }
@@ -66,10 +73,12 @@ class ShotAnalysis {
         'report': report.toJson(),
         'frames': frames.map((f) => f.toJson()).toList(),
         'consistencyScore': consistencyScore,
+        if (ballArc != null) 'ballArc': ballArc!.toJson(),
         'isMade': isMade,
       };
 
   factory ShotAnalysis.fromJson(Map<String, dynamic> json) {
+    final rawArc = json['ballArc'];
     return ShotAnalysis(
       id: json['id'] as String,
       createdAt: DateTime.parse(json['createdAt'] as String),
@@ -84,6 +93,9 @@ class ShotAnalysis {
           .map(PoseFrame.fromJson)
           .toList(),
       consistencyScore: (json['consistencyScore'] as num?)?.toDouble() ?? 100.0,
+      ballArc: rawArc is Map<String, dynamic>
+          ? BallArcTrajectory.fromJson(rawArc)
+          : null,
       isMade: json['isMade'] as bool?,
     );
   }

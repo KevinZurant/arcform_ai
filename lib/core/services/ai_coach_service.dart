@@ -15,6 +15,7 @@ abstract class AiCoachService {
     required ShootingHand hand,
     required String languageCode,
     List<String>? keyframeImagePaths,
+    Map<String, dynamic>? archetypeMatch,
   });
 }
 
@@ -27,6 +28,7 @@ class LocalRuleBasedCoachService implements AiCoachService {
     required ShootingHand hand,
     required String languageCode,
     List<String>? keyframeImagePaths,
+    Map<String, dynamic>? archetypeMatch,
   }) async {
     final isZh = languageCode.startsWith('zh');
     final strengths = <String>[];
@@ -205,9 +207,16 @@ class LocalRuleBasedCoachService implements AiCoachService {
 
     final styleLabel = _buildStyleSummary(metrics, isZh);
     final headline = _buildHeadline(metrics.formScore, improvements.isNotEmpty, isZh);
+    final matchedName = archetypeMatch?['topArchetypeName'] as String?;
+    final matchedPct = (archetypeMatch?['similarityPercent'] as num?)?.round();
+    final matchPrefix = (matchedName != null && matchedPct != null)
+        ? (isZh
+            ? '当前动作最接近 $matchedName（$matchedPct%）。'
+            : 'Closest style match: $matchedName ($matchedPct%). ')
+        : '';
     final benchmarkNote = isZh
-        ? '对标现代高出手标准区间：举球肘角 80°–110°、出手伸展 155°–178°、屈膝蓄力 115°–145°、躯干倾角 ≤12°。'
-        : 'Benchmarked against modern high-release form ranges: 80°–110° set pocket, 155°–178° release extension, 115°–145° knee load, ≤12° torso lean.';
+        ? '$matchPrefix对标现代高出手标准区间：举球肘角 80°–110°、出手伸展 155°–178°、屈膝蓄力 115°–145°、躯干倾角 ≤12°。'
+        : '${matchPrefix}Benchmarked against modern high-release form ranges: 80°–110° set pocket, 155°–178° release extension, 115°–145° knee load, ≤12° torso lean.';
 
     return AiCoachReport(
       overallScore: metrics.formScore,
@@ -403,6 +412,7 @@ class CloudGeminiCoachService implements AiCoachService {
     required ShootingHand hand,
     required String languageCode,
     List<String>? keyframeImagePaths,
+    Map<String, dynamic>? archetypeMatch,
   }) async {
     final baseUrl = normalizeSupabaseBaseUrl(supabaseUrl);
     if (baseUrl.isEmpty) {
@@ -411,6 +421,7 @@ class CloudGeminiCoachService implements AiCoachService {
         hand: hand,
         languageCode: languageCode,
         keyframeImagePaths: keyframeImagePaths,
+        archetypeMatch: archetypeMatch,
       );
     }
 
@@ -436,6 +447,7 @@ class CloudGeminiCoachService implements AiCoachService {
               'hand': hand.apiValue,
               'languageCode': languageCode,
               'keyframesBase64': keyframesBase64,
+              if (archetypeMatch != null) 'archetypeMatch': archetypeMatch,
             }),
           )
           .timeout(const Duration(seconds: 18));
@@ -457,6 +469,7 @@ class CloudGeminiCoachService implements AiCoachService {
       hand: hand,
       languageCode: languageCode,
       keyframeImagePaths: keyframeImagePaths,
+      archetypeMatch: archetypeMatch,
     );
   }
 }

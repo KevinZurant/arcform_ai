@@ -37,6 +37,10 @@ class ShotMetrics {
   /// Elapsed milliseconds between Set Point and Release.
   final int releaseTempoMs;
 
+  /// Wrist elevation above the shoulder normalized by median torso length.
+  /// Nullable for legacy records or clips lacking visible upper-body landmarks.
+  final double? releaseHeightRatio;
+
   /// Weighted biomechanical score in `[0, 100]`.
   final int formScore;
 
@@ -52,6 +56,7 @@ class ShotMetrics {
     required this.kneeBendAngle,
     required this.torsoLeanAngle,
     required this.releaseTempoMs,
+    this.releaseHeightRatio,
     required this.formScore,
     required this.shotStyle,
   });
@@ -65,6 +70,7 @@ class ShotMetrics {
         'kneeBendAngle': kneeBendAngle,
         'torsoLeanAngle': torsoLeanAngle,
         'releaseTempoMs': releaseTempoMs,
+        'releaseHeightRatio': releaseHeightRatio,
         'formScore': formScore,
         'shotStyle': shotStyle.name,
       };
@@ -79,6 +85,7 @@ class ShotMetrics {
       kneeBendAngle: (json['kneeBendAngle'] as num?)?.toDouble(),
       torsoLeanAngle: (json['torsoLeanAngle'] as num?)?.toDouble(),
       releaseTempoMs: (json['releaseTempoMs'] as num).toInt(),
+      releaseHeightRatio: (json['releaseHeightRatio'] as num?)?.toDouble(),
       formScore: (json['formScore'] as num).toInt(),
       shotStyle: ShotStyle.fromApiValue(json['shotStyle'] as String?),
     );
